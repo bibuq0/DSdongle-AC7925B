@@ -90,13 +90,41 @@ static u32 gip_mic_take(s16 *out, u32 n, u32 decim)
 }
 
 static OpusDecoder *s_mic_dec;
+/* 麦克风 Opus 帧队列：BT 回调里只拷贝，解码放到 5ms 定时器任务里做，
+ * 避免在 CPU1 的 BT 回调栈上跑 opus_decode（会栈溢出）。 */
+#define GIP_MIC_Q_DEPTH  4
+#define GIP_MIC_FRAME    96
+static u8  s_mic_q[GIP_MIC_Q_DEPTH][GIP_MIC_FRAME];
+static u8  s_mic_qlen[GIP_MIC_Q_DEPTH];
+static volatile u8 s_mic_q_head, s_mic_q_tail;
+static s16 s_mic_pcm[480];
 
 void gip_mic_feed(const u8 *data, u16 len)
 {
-    s16 pcm[480];               /* 10ms @ 48kHz 单声道 */
-    int n, err = 0;
+    u8 next;
 
     if (!data || len < 2) {
+        return;
+    }
+    if (len > GIP_MIC_FRAME) {
+        len = GIP_MIC_FRAME;
+    }
+    next = (u8)((s_mic_q_tail + 1) % GIP_MIC_Q_DEPTH);
+    if (next == s_mic_q_head) {
+        s_mic_q_head = (u8)((s_mic_q_head + 1) % GIP_MIC_Q_DEPTH);   /* 满则丢最旧 */
+    }
+    memcpy(s_mic_q[s_mic_q_tail], data, len);
+    s_mic_qlen[s_mic_q_tail] = (u8)len;
+    s_mic_q_tail = next;
+}
+
+/* 定时器任务上下文调用：解一帧 */
+void gip_mic_decode(void)
+{
+    int n, err = 0;
+    u8 head = s_mic_q_head;
+
+    if (head == s_mic_q_tail) {
         return;
     }
     if (!s_mic_dec) {
@@ -104,13 +132,15 @@ void gip_mic_feed(const u8 *data, u16 len)
         if (err != OPUS_OK || !s_mic_dec) {
             s_mic_dec = NULL;
             log_error("mic decoder create err=%d", err);
+            s_mic_q_head = s_mic_q_tail;
             return;
         }
         log_info("GIP mic decoder ready");
     }
-    n = opus_decode(s_mic_dec, data, len, pcm, 480, 0);
+    n = opus_decode(s_mic_dec, s_mic_q[head], s_mic_qlen[head], s_mic_pcm, 480, 0);
+    s_mic_q_head = (u8)((head + 1) % GIP_MIC_Q_DEPTH);
     if (n > 0) {
-        gip_mic_write(pcm, (u32)n);
+        gip_mic_write(s_mic_pcm, (u32)n);
     }
 }
 

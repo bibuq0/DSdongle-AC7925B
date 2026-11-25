@@ -77,6 +77,9 @@ static void gip_tick_cb(void *priv)
 
     (void)priv;
 
+    /* 麦克风 Opus 帧在这里解码（定时器任务栈够大，BT 回调里会栈溢出） */
+    gip_mic_decode();
+
     /* 手柄对 0x32 开麦报文可能要求周期性重发：音频流活跃时每秒发一次 */
     if (gip_audio_alt1_active()) {
         static u32 mic_req_ms;
