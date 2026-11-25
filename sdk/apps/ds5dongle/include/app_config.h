@@ -9,11 +9,16 @@
 #define CONFIG_MPU_DEBUG_ENABLE
 // #define CONFIG_RTOS_STACK_CHECK_ENABLE       //是否启用定时检查任务栈
 // #define CONFIG_MEM_LEAK_CHECK_ENABLE         //是否启用内存泄漏检查(需要包含mem_leak_test.h头文件)
-// #define CONFIG_DEBUG_ENABLE                     //打印开关
+#define CONFIG_DEBUG_ENABLE                     //打印开关（调试期临时打开，量产前关回）
 #define CONFIG_EXCEPTION_SAVED_CONTEXT          //保留双核进入异常前的寄存器现场
 #define CONFIG_RELEASE_ENABLE
 #define CONFIG_CXX_SUPPORT                      //使能C++支持
 // #define CONFIG_LZ4_COMPRESS_APP_CODE_ENABLE     //使用LZ4压缩代码
+
+/* GIP persona 开关：1 = Xbox One/Series（GIP）形态——单功能厂商设备 FF/47/D0 + MS OS 1.0
+ * XGIP10 + 全速 + 厂商 ISO 音频；0 = 正常 DualSense（UAC2 4ch）形态。
+ * 已实测：输入/震动/音频均可用。量产前应改为运行时 persona 切换。*/
+#define DS5_GIP_PROBE                           1
 
 
 //*********************************************************************************//

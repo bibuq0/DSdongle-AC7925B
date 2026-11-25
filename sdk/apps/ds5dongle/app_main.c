@@ -56,6 +56,8 @@ static int key_click(struct key_event *key)
     switch (key->value) {
     case KEY_POWER:
         printf("KEY_POWER\n");
+        /* 短按：强制重新搜索/配对手柄 */
+        bt_start_pairing();
         break;
     default:
         break;
@@ -135,6 +137,8 @@ void app_main(void)
     it.name = "bt";
     start_app(&it);
     uart_cmd_init();
+    /* 调试期：开机即启动 USB，主机可随时发 HID 命令；不自动切换速度模式 */
+    ds5_usb_autostart();
 
     // os_task_create(ds5dongle_task, NULL, 10, 1000, 0, "ds5dongle_task");
 }

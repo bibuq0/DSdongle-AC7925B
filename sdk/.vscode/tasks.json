@@ -184,5 +184,45 @@
             "problemMatcher": [],
             "group": "build"
         }
+        ,{
+            "label": "ac792n_ds5dongle",
+            "type": "shell",
+            "windows": {
+                "command": ".vscode/winmk.bat ac792n_ds5dongle"
+            },
+            "command": "make ac792n_ds5dongle -j`nproc`",
+            "problemMatcher": [],
+            "group": "build"
+        }
+        ,{
+            "label": "ac792n_ds5dongle_qc",
+            "type": "shell",
+            "windows": {
+                "command": ".vscode/winmk.bat ac792n_ds5dongle_qc"
+            },
+            "command": "make ac792n_ds5dongle_qc -j`nproc`",
+            "problemMatcher": [],
+            "group": "build"
+        }
+        ,{
+            "label": "clean_ac792n_ds5dongle",
+            "type": "shell",
+            "windows": {
+                "command": ".vscode/winmk.bat clean_ac792n_ds5dongle"
+            },
+            "command": "make clean_ac792n_ds5dongle -j`nproc`",
+            "problemMatcher": [],
+            "group": "build"
+        }
+        ,{
+            "label": "clean_ac792n_ds5dongle_qc",
+            "type": "shell",
+            "windows": {
+                "command": ".vscode/winmk.bat clean_ac792n_ds5dongle_qc"
+            },
+            "command": "make clean_ac792n_ds5dongle_qc -j`nproc`",
+            "problemMatcher": [],
+            "group": "build"
+        }
     ]
 }

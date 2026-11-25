@@ -145,6 +145,17 @@ static const u8 serial_string[] = {
 void get_device_descriptor(u8 *ptr, const usb_dev usb_id)
 {
     memcpy(ptr, sDeviceDescriptor, USB_DT_DEVICE_SIZE);
+    /* P0-2：GIP 形态换 VID/PID/bcdDevice，避免 Windows 复用 054C:0CE6 的
+     * usbflags 缓存而跳过 MS OS 描述符查询。*/
+    extern u8 ds5_usb_gip_mode;
+    if (ds5_usb_gip_mode) {
+        ptr[8]  = 0x5E;   /* idVendor  = 0x045E */
+        ptr[9]  = 0x04;
+        ptr[10] = 0x12;   /* idProduct = 0x0B12 */
+        ptr[11] = 0x0B;
+        ptr[12] = 0x26;   /* bcdDevice = 0x0526 */
+        ptr[13] = 0x05;
+    }
     //以下为解决win7同一个ID的设备不加载驱动问题
 }
 
@@ -189,6 +200,16 @@ void get_iserialnumber_str(u8 *ptr)
             }
             ptr[2 + i * 4 + 2] = bcd;
         }
+        /* P0-2：GIP 形态必须换序列号，否则 Windows 复用旧 devnode、跳过 MS OS 握手 */
+        extern u8 ds5_usb_gip_mode;
+        if (ds5_usb_gip_mode) {
+            ptr[2] = 'G';
+            ptr[3] = 0;
+            ptr[4] = 'I';
+            ptr[5] = 0;
+            ptr[6] = 'P';
+            ptr[7] = 0;
+        }
     } else {
         memcpy(ptr, serial_string, serial_string[0]);
     }
@@ -207,8 +228,34 @@ void get_string_ee(u8 *ptr)
 
 void get_product_str(u8 *ptr)
 {
-    //TODO: DS5/DSE 切换
-    memcpy(ptr, product_string_ds5, product_string_ds5[0]);
+    /* P0-3 临时探针：产品名 = "DS5 <kHz>K<bSpeed>"。
+     * kHz 来自设备自己数的 SOF 中断（全速约 1，高速约 8），bSpeed 是 SDK 记录的枚举速度。
+     * 验证完成后恢复为固定 product_string_ds5。 */
+    extern struct usb_device_t *usb_id2device(const usb_dev usb_id);
+    extern u32 ds5_probe_sof_hz;
+    struct usb_device_t *dev = usb_id2device(1);
+    u8 name[16];
+    u32 khz = ds5_probe_sof_hz / 1000;
+    u8 spd = (dev ? dev->bSpeed : 0) % 10;
+    const char *prefix = "DS5 ";
+    int i;
+
+    if (khz > 9) {
+        khz = 9;
+    }
+    for (i = 0; i < 4; i++) {
+        name[2 + i * 2] = prefix[i];
+        name[3 + i * 2] = 0;
+    }
+    name[10] = (u8)('0' + khz);
+    name[11] = 0;
+    name[12] = 'K';
+    name[13] = 0;
+    name[14] = (u8)('0' + spd);
+    name[15] = 0;
+    name[0] = sizeof(name);
+    name[1] = USB_DT_STRING;
+    memcpy(ptr, name, sizeof(name));
 }
 
 const u8 *usb_get_config_desc(void)

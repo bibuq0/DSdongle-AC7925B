@@ -5,6 +5,7 @@
 #include "app_config.h"
 #include "circular_buf.h"
 #include "usb/device/custom_hid.h"
+#include "gip_audio.h"
 
 #if TCFG_USB_CUSTOM_HID_ENABLE
 
@@ -81,8 +82,41 @@ static const u8 sHIDDescriptor[] = {
     HID_INTR_INTERVAL,                       // bInterval, for high speed 2^(n-1) * 125us, for full/low speed n * 1ms
 };
 
-static const u8 sDS5HIDReportDesc[] = {
-    USAGE_PAGE(1, 0x01),        // Usage Page: Generic Desktop
+/* P0-2 探针：GIP 厂商类接口（FF/47/D0），两个中断端点，64B，1ms。
+ * 复用 custom_hid 的端点/收发框架，只是把接口类别换掉。 */
+/* P0-4：GIP 配置（照 BL616 minimal GIP + XBOX_GIP_ISO_AUDIO）
+ * 接口 0：GIP 中断（2 个 64B 中断端点）
+ * 接口 1：alt0 空 / alt1 一对 ISO 端点（OUT 228B、IN 64B，interval 1） */
+static const u8 sGipInterfaceDesc[] = {
+    /* ---- Interface 0: GIP interrupt ---- */
+    USB_DT_INTERFACE_SIZE, USB_DT_INTERFACE,
+    0x00, 0x00, 0x02, 0xFF, 0x47, 0xD0, 0x00,
+    USB_DT_ENDPOINT_SIZE, USB_DT_ENDPOINT,
+    CUSTOM_HID_EP_OUT, USB_ENDPOINT_XFER_INT,
+    LOBYTE(MAXP_SIZE_CUSTOM_HIDOUT), HIBYTE(MAXP_SIZE_CUSTOM_HIDOUT), 1,
+    USB_DT_ENDPOINT_SIZE, USB_DT_ENDPOINT,
+    USB_DIR_IN | CUSTOM_HID_EP_IN, USB_ENDPOINT_XFER_INT,
+    LOBYTE(MAXP_SIZE_CUSTOM_HIDIN), HIBYTE(MAXP_SIZE_CUSTOM_HIDIN), 1,
+
+    /* ---- Interface 1 alt 0: vendor audio idle ---- */
+    USB_DT_INTERFACE_SIZE, USB_DT_INTERFACE,
+    0x01, 0x00, 0x00, 0xFF, 0x47, 0xD0, 0x00,
+
+    /* ---- Interface 1 alt 1: vendor iso speaker + mic ---- */
+    USB_DT_INTERFACE_SIZE, USB_DT_INTERFACE,
+    0x01, 0x01, 0x02, 0xFF, 0x47, 0xD0, 0x00,
+    USB_DT_ENDPOINT_SIZE, USB_DT_ENDPOINT,
+    GIP_ISO_EP_OUT, USB_ENDPOINT_XFER_ISOC,
+    LOBYTE(GIP_ISO_OUT_MPS), HIBYTE(GIP_ISO_OUT_MPS), GIP_ISO_INTERVAL,
+    USB_DT_ENDPOINT_SIZE, USB_DT_ENDPOINT,
+    GIP_ISO_EP_IN, USB_ENDPOINT_XFER_ISOC,
+    LOBYTE(GIP_ISO_IN_MPS), HIBYTE(GIP_ISO_IN_MPS), GIP_ISO_INTERVAL,
+};
+
+/* 本模块在 GIP 模式下占两个接口：GIP(0) 和 ISO 音频(1) */
+static u8 sGipItfBase;
+
+static const u8 sDS5HIDReportDesc[] = {    USAGE_PAGE(1, 0x01),        // Usage Page: Generic Desktop
     USAGE(1, 0x05),             // Usage: Game Pad
     COLLECTION(1, APPLICATION), // Collection: Application
 
@@ -264,8 +298,7 @@ static void *get_hid_report_desc(u32 index)
     return ptr;
 }
 
-static int custom_hid_is_ready(const usb_dev usb_id)
-{
+static int custom_hid_is_ready(const usb_dev usb_id){
     if (custom_hid_info[usb_id] == NULL) {
         return 0;
     }
@@ -280,8 +313,22 @@ static int custom_hid_is_ready(const usb_dev usb_id)
            usb_get_host_type(usb_id) == HOST_TYPE_IOS;
 }
 
-u32 custom_hid_tx_data(const usb_dev usb_id, const u8 *buffer, u32 len)
+/* GIP 厂商类接口收不到 HID SET_IDLE，需要外部把 cfg_done 置起来才能发送 */
+void custom_hid_force_ready(const usb_dev usb_id)
 {
+    if (custom_hid_info[usb_id]) {
+        custom_hid_info[usb_id]->cfg_done = 1;
+    }
+}
+
+void custom_hid_gip_audio_stat(u32 *pkts, u32 *bytes)
+{
+    /* GIP 模式的音频走 UAC1，不经过本模块 */
+    if (pkts)  *pkts  = 0;
+    if (bytes) *bytes = 0;
+}
+
+u32 custom_hid_tx_data(const usb_dev usb_id, const u8 *buffer, u32 len){
     if (len > MAXP_SIZE_CUSTOM_HIDIN) {
         len = MAXP_SIZE_CUSTOM_HIDIN;
     }
@@ -390,6 +437,12 @@ static void custom_hid_reset(struct usb_device_t *usb_device, u32 itf)
 static u32 custom_hid_itf_hander(struct usb_device_t *usb_device, struct usb_ctrlrequest *req)
 {
     const usb_dev usb_id = usb_device2id(usb_device);
+    extern u8 ds5_usb_gip_mode;
+
+    if (ds5_usb_gip_mode) {
+        log_info("GIP itf req type=0x%02x req=0x%02x val=%u idx=%u len=%u",
+                 req->bRequestType, req->bRequest, req->wValue, req->wIndex, req->wLength);
+    }
     u32 tx_len;
     u8 *tx_payload = usb_get_setup_buffer(usb_device);
     u32 bRequestType = req->bRequestType & USB_TYPE_MASK;
@@ -417,12 +470,20 @@ static u32 custom_hid_itf_hander(struct usb_device_t *usb_device, struct usb_ctr
             usb_set_setup_phase(usb_device, USB_EP0_STAGE_SETUP);
             break;
         case USB_REQ_SET_INTERFACE:
+            {
+                extern u8 ds5_usb_gip_mode;
+                if (ds5_usb_gip_mode && LOBYTE(req->wIndex) == (sGipItfBase + 1)) {
+                    /* 接口 1：alt 0/1 开关 ISO 音频 */
+                    usb_set_setup_phase(usb_device, USB_EP0_STAGE_SETUP);
+                    gip_audio_set_alt(usb_device, req->wValue);
+                    break;
+                }
+            }
             if (usb_device->bDeviceStates == USB_DEFAULT) {
                 usb_set_setup_phase(usb_device, USB_EP0_SET_STALL);
             } else if (usb_device->bDeviceStates == USB_ADDRESS) {
                 usb_set_setup_phase(usb_device, USB_EP0_SET_STALL);
             } else if (usb_device->bDeviceStates == USB_CONFIGURED) {
-                //只有一个interface 没有Alternate
                 if (req->wValue == 0) { //alt 0
                     usb_set_setup_phase(usb_device, USB_EP0_STAGE_SETUP);
                 } else {
@@ -496,6 +557,27 @@ u32 custom_hid_desc_config(const usb_dev usb_id, u8 *ptr, u32 *cur_itf_num)
     struct usb_device_t *usb_device = usb_id2device(usb_id);
 
     log_info("custom hid interface num:%d", *cur_itf_num);
+
+    extern u8 ds5_usb_gip_mode;
+    if (ds5_usb_gip_mode) {
+        memcpy(ptr, sGipInterfaceDesc, sizeof(sGipInterfaceDesc));
+        sGipItfBase = *cur_itf_num;
+        ptr[2]  = sGipItfBase;          /* 接口 0：GIP */
+        ptr[25] = sGipItfBase + 1;      /* 接口 1 alt0 */
+        ptr[34] = sGipItfBase + 1;      /* 接口 1 alt1 */
+        if (usb_set_interface_hander(usb_id, sGipItfBase, custom_hid_itf_hander) != sGipItfBase) {
+            ASSERT(0, "gip set interface_hander fail");
+        }
+        if (usb_set_interface_hander(usb_id, sGipItfBase + 1, custom_hid_itf_hander) != sGipItfBase + 1) {
+            ASSERT(0, "gip set audio interface_hander fail");
+        }
+        if (usb_set_reset_hander(usb_id, sGipItfBase, custom_hid_reset) != sGipItfBase) {
+            ASSERT(0, "gip set interface_reset_hander fail");
+        }
+        *cur_itf_num = *cur_itf_num + 2;   /* 两个接口 */
+        log_info("GIP desc: 2 interfaces (gip+iso), len=%d", (int)sizeof(sGipInterfaceDesc));
+        return sizeof(sGipInterfaceDesc);
+    }
 
     memcpy(ptr, sHIDDescriptor, sizeof(sHIDDescriptor));
 

@@ -126,6 +126,26 @@ static u32 setup_device(struct usb_device_t *usb_device, struct usb_ctrlrequest 
     const usb_dev usb_id = usb_device2id(usb_device);
     u32 ret = 0;
     u8 *tx_payload = usb_get_setup_buffer(usb_device);
+    extern u8 ds5_usb_gip_mode;
+
+    /* MS OS 1.0：主机用 vendor code 0x90 取 Extended Compat ID 描述符 */
+    if (ds5_usb_gip_mode && req->bRequest == 0x90 && (req->bRequestType & USB_DIR_IN)) {
+        static const u8 gip_compat_id[] = {
+            0x28, 0x00, 0x00, 0x00,   /* dwLength = 40 */
+            0x00, 0x01,               /* bcdVersion 1.00 */
+            0x04, 0x00,               /* wIndex = 4 (extended compat id) */
+            0x01,                     /* bCount */
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, /* reserved */
+            0x00,                     /* bFirstInterfaceNumber */
+            0x01,                     /* reserved */
+            'X', 'G', 'I', 'P', '1', '0', 0x00, 0x00, /* compatible ID */
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, /* sub compatible ID */
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00 /* reserved */
+        };
+        usb_set_data_payload(usb_device, req, gip_compat_id, sizeof(gip_compat_id));
+        log_info("GIP compat id XGIP10 sent");
+        return 1;
+    }
 
     switch (req->bRequest) {
     case USB_REQ_GET_DESCRIPTOR:
@@ -135,6 +155,20 @@ static u32 setup_device(struct usb_device_t *usb_device, struct usb_ctrlrequest 
                 get_str_desc_flag[usb_id] = 1;
             }
             switch (LOBYTE(req->wValue)) {
+            case 0xEE: {
+                /* MS OS 1.0 字符串：MSFT100 + bVendorCode(0x90)。
+                 * 注意：descriptor.c 里的 get_string_ee 只在 USB_ROOT2=1 时编译，这里自备一份。 */
+                static const u8 ms_os_string[] = {
+                    0x12, 0x03,
+                    'M', 0x00, 'S', 0x00, 'F', 0x00, 'T', 0x00,
+                    '1', 0x00, '0', 0x00, '0', 0x00,
+                    0x90, 0x00
+                };
+                usb_set_data_payload(usb_device, req, ms_os_string, sizeof(ms_os_string));
+                log_info("MS OS string 0xEE requested");
+                ret = 1;
+                break;
+            }
 #if TCFG_USB_SLAVE_AUDIO_ENABLE
             case SPEAKER_STR_INDEX:
             case MIC_STR_INDEX:
@@ -186,9 +220,17 @@ static u32 setup_device(struct usb_device_t *usb_device, struct usb_ctrlrequest 
             //区分两个usb id设备
             // tx_payload[10] += usb_id;
             //为了兼容macOS，必须设成复合设备，否则macbook会不认设备
-            tx_payload[0x4] = 0xef; //device class should be Multi-interface Function 0xEF
-            tx_payload[0x5] = 0x2; //device subclass should be Multi-interface Function 2
-            tx_payload[0x6] = 0x1; //device protocol should be Multi-interface Function 1
+            extern u8 ds5_usb_gip_mode;
+            if (ds5_usb_gip_mode) {
+                /* GIP：单功能厂商设备，设备级 class FF/47/D0 */
+                tx_payload[0x4] = 0xFF;
+                tx_payload[0x5] = 0x47;
+                tx_payload[0x6] = 0xD0;
+            } else {
+                tx_payload[0x4] = 0xef; //device class should be Multi-interface Function 0xEF
+                tx_payload[0x5] = 0x2; //device subclass should be Multi-interface Function 2
+                tx_payload[0x6] = 0x1; //device protocol should be Multi-interface Function 1
+            }
             usb_set_data_payload(usb_device, req, tx_payload, tx_payload[0]);
             ret = 1;
 #endif

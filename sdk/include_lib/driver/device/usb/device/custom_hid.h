@@ -5,6 +5,10 @@
 #include "asm/usb.h"
 
 u32 custom_hid_tx_data(const usb_dev usb_id, const u8* buffer, u32 len);
+/* 非 HID 类（如 GIP 厂商接口）没有 SET_IDLE，由上层显式置 ready */
+void custom_hid_force_ready(const usb_dev usb_id);
+/* GIP ISO 音频接收统计（pkts/bytes），用于诊断 */
+void custom_hid_gip_audio_stat(u32* pkts, u32* bytes);
 /* HID configured and IN endpoint idle. */
 int custom_hid_get_ready(const usb_dev usb_id);
 /* Called in the IN endpoint interrupt. */

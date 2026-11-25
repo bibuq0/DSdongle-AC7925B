@@ -20,7 +20,7 @@ version.z.o
 section.txt
 *.o
 *.d
-/sdk/apps/ds5dongle/board/wl83/objs/btctrler_ds5.a
+/sdk/apps/ds5dongle/board/wl83/objs/
 version.z
 tmp/
 .idea

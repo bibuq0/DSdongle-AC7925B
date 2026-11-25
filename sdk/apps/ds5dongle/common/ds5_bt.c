@@ -16,6 +16,9 @@
 #include "timer.h"
 #include "ds5_report.h"
 #include "usb/device/usb_stack.h"
+#include "gip.h"
+
+extern u8 ds5_usb_gip_mode;
 
 
 void ds5_hid_input_report(const u8* packet, u16 size)
@@ -54,7 +57,12 @@ void ds5_hid_input_report(const u8* packet, u16 size)
     }
 #endif
 
-    ds5_report_state_update(packet + 3,63);
+    if (ds5_usb_gip_mode) {
+        /* GIP persona：把 DS5 输入喂给 GIP 编码器（state 从 LX 开始，与 DS5 负载同偏移） */
+        gip_set_input(packet + 3, 63);
+    } else {
+        ds5_report_state_update(packet + 3,63);
+    }
 }
 
 void ds5_hid_control_data(const u8* packet, u16 size)

@@ -250,6 +250,8 @@ c_SRC_FILES := \
 	../../../../apps/ds5dongle/common/ds5_bt.c \
 	../../../../apps/ds5dongle/common/ds5_hci.c \
 	../../../../apps/ds5dongle/common/ds5_usb.c \
+	../../../../apps/ds5dongle/common/gip.c \
+	../../../../apps/ds5dongle/common/gip_audio.c \
 	../../../../apps/ds5dongle/common/ds5_report.c \
 	../../../../apps/ds5dongle/common/ds5_state.c \
 	../../../../apps/ds5dongle/bt.c \

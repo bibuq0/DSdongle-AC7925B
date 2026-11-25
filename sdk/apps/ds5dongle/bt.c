@@ -391,8 +391,17 @@ static u8 bt_ds5_inquiry_result(char *name, u8 name_len, u8 *addr,
     return TRUE;
 }
 
-void bt_start_inquiry(void) {
-    u8 inquiry_length = DS5_INQUIRY_LENGTH;
+/* 短按按键触发：清掉上次配对/连接残留，强制重新搜索 */
+void bt_start_pairing(void)
+{
+    bt_searching = false;
+    new_pair = false;
+    bt_acl_connected = false;
+    log_info("manual pairing start");
+    bt_start_inquiry();
+}
+
+void bt_start_inquiry(void) {    u8 inquiry_length = DS5_INQUIRY_LENGTH;
 
     u8 connected = bt_get_total_connect_dev();
     if (!bt_ready || bt_searching || bt_acl_connected || connected || new_pair) {

@@ -3,6 +3,8 @@
 
 /* 从应用事件上下文启动搜索；未就绪、搜索中或已连接时忽略。 */
 void bt_start_inquiry(void);
+/* 强制重新搜索配对：清掉上一次配对残留状态后立即开始 inquiry。 */
+void bt_start_pairing(void);
 // SET_REPORT
 void bt_hid_control_set(const u8 *data, u16 size);
 // GET_REPORT

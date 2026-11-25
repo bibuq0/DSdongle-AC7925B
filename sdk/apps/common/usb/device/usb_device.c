@@ -29,6 +29,10 @@
 
 static u8 *ep0_dma_buffer[USB_MAX_HW_NUM];
 
+/* P0-3 临时探针：允许应用在运行时改 USB POWER 初值（0x60=高速，0x40=全速）。
+ * 0 表示未设置，按 0x60 处理，保证默认行为与原来完全一致；GIP 全速验证完成后删除。 */
+u32 usb_ds5_power_init;
+
 #if TCFG_USB_SLAVE_ENABLE
 static void usb_device_init(const usb_dev usb_id)
 {
@@ -62,7 +66,7 @@ static void usb_device_init(const usb_dev usb_id)
 #if defined(FUSB_MODE) && FUSB_MODE
     usb_write_power(usb_id, 0x40);
 #elif defined(FUSB_MODE) && (FUSB_MODE==0)
-    usb_write_power(usb_id, 0x60);
+    usb_write_power(usb_id, usb_ds5_power_init ? usb_ds5_power_init : 0x60);
 #else
 #error "USB_SPEED_MODE not defined"
 #endif
@@ -340,7 +344,7 @@ u32 usb_otg_sof_check_init(const usb_dev id)
 #if defined(FUSB_MODE) && FUSB_MODE
     usb_write_power(id, 0x40);
 #elif defined(FUSB_MODE) && (FUSB_MODE==0)
-    usb_write_power(id, 0x60);
+    usb_write_power(id, usb_ds5_power_init ? usb_ds5_power_init : 0x60);
 #else
 #error "USB_SPEED_MODE not defined"
 #endif
