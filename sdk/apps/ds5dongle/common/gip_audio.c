@@ -9,6 +9,8 @@
 #include "usb/device/usb_stack.h"
 #include "asm/usb.h"
 #include "gip_audio.h"
+#include "opus.h"
+#include "opus_pi32v2.h"
 
 #define LOG_TAG_CONST       USB
 #define LOG_TAG             "[GIP_AUDIO]"
@@ -82,6 +84,31 @@ static u32 gip_mic_take(s16 *out, u32 n, u32 decim)
     }
     s_mic_rd = rd;
     return n;
+}
+
+static OpusDecoder *s_mic_dec;
+
+void gip_mic_feed(const u8 *data, u16 len)
+{
+    s16 pcm[480];               /* 10ms @ 48kHz 单声道 */
+    int n, err = 0;
+
+    if (!data || len < 2) {
+        return;
+    }
+    if (!s_mic_dec) {
+        s_mic_dec = opus_decoder_create(48000, 1, &err);
+        if (err != OPUS_OK || !s_mic_dec) {
+            s_mic_dec = NULL;
+            log_error("mic decoder create err=%d", err);
+            return;
+        }
+        log_info("GIP mic decoder ready");
+    }
+    n = opus_decode(s_mic_dec, data, len, pcm, 480, 0);
+    if (n > 0) {
+        gip_mic_write(pcm, (u32)n);
+    }
 }
 
 static void gip_audio_fill_in(struct usb_device_t *usb_device)

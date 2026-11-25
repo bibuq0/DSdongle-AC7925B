@@ -17,12 +17,22 @@
 #include "ds5_report.h"
 #include "usb/device/usb_stack.h"
 #include "gip.h"
+#include "gip_audio.h"
 
 extern u8 ds5_usb_gip_mode;
 
 
 void ds5_hid_input_report(const u8* packet, u16 size)
 {
+    /* DS5 在同一报告 ID 下复用两种载荷：flags bit1=1 表示这是麦克风 Opus 帧
+     * （数据从 packet+3 开始，典型 71 字节），否则才是手柄状态。 */
+    if (size >= 3 && ((packet[1] >> 1) & 1)) {
+        if (size > 3) {
+            gip_mic_feed(packet + 3, (u16)(size - 3));
+        }
+        return;
+    }
+
     (void)packet;
     (void)size;
 

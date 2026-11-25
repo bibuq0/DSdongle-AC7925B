@@ -296,6 +296,8 @@ WDL_INCLUDE_DIR ?= $(ROOT_PREFIX)/lib/wdl_jieli/build/_deps/wdl_upstream-src/WDL
 WDL_LIB ?= $(ROOT_PREFIX)/lib/wdl_jieli/build/lib/libwdl_resampler.a
 $(BUILD_DIR)/apps/ds5dongle/common/ds5_audio.c.o: INCLUDES += -I$(OPUS_INCLUDE_DIR)
 $(BUILD_DIR)/apps/ds5dongle/common/ds5_audio.c.o: INCLUDES += -I$(ROOT_PREFIX)/lib/opus_jieli/pi32v2
+$(BUILD_DIR)/apps/ds5dongle/common/gip_audio.c.o: INCLUDES += -I$(OPUS_INCLUDE_DIR)
+$(BUILD_DIR)/apps/ds5dongle/common/gip_audio.c.o: INCLUDES += -I$(ROOT_PREFIX)/lib/opus_jieli/pi32v2
 $(BUILD_DIR)/apps/ds5dongle/common/wdl_bridge.cpp.o: INCLUDES += -I$(WDL_INCLUDE_DIR)
 $(BUILD_DIR)/apps/ds5dongle/common/wdl_bridge.cpp.o: CXXFLAGS += -fsigned-char
 
