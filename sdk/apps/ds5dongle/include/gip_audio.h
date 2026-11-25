@@ -24,4 +24,8 @@ void gip_audio_set_alt(struct usb_device_t *usb_device, u32 alt);
 /* 供调用方把 48kHz 立体声扩成 4ch（ch2/ch3=0）后喂 ds5_audio */
 void gip_audio_pcm_out(const s16 *lr, u32 frames);
 
+/* 麦克风：DS5 蓝牙 0x31 的 Opus 帧解码后，把 48kHz 单声道 PCM 写进 ring。
+ * GIP IN 包会按 2 倍抽取成 24kHz 后发送。 */
+void gip_mic_write(const s16 *samples, u32 count);
+
 #endif

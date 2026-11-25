@@ -17,6 +17,11 @@
 
 #define GIP_ISO_STEREO_PCM  192
 #define GIP_ISO_CAP_SAMPLES 24
+#define GIP_MIC_RING        4800    /* 100ms @ 48kHz 单声道 */
+
+static s16 s_mic_ring[GIP_MIC_RING];
+static volatile u32 s_mic_wr;
+static volatile u32 s_mic_rd;
 
 static u8 s_iso_out_buf[GIP_ISO_OUT_MPS] __attribute__((aligned(4)));
 static u8 s_iso_in_buf[GIP_ISO_IN_MPS]   __attribute__((aligned(4)));
@@ -26,10 +31,64 @@ static volatile u32 s_out_pkts;
 static volatile u32 s_out_frames;
 static volatile u32 s_in_pkts;
 
+void gip_mic_write(const s16 *samples, u32 count)
+{
+    u32 wr, rd, space, i;
+
+    if (!samples || !count) {
+        return;
+    }
+    wr = s_mic_wr;
+    rd = s_mic_rd;
+    space = (rd > wr) ? (rd - wr - 1u) : (GIP_MIC_RING - wr + rd - 1u);
+    if (count > space) {
+        count = space;          /* ring 满：丢弃本次剩余部分 */
+    }
+    if (!count) {
+        return;
+    }
+    for (i = 0; i < count; i++) {
+        s_mic_ring[wr] = samples[i];
+        wr++;
+        if (wr >= GIP_MIC_RING) {
+            wr = 0;
+        }
+    }
+    s_mic_wr = wr;
+}
+
+/* 取 n 个 24kHz 采样：decim 倍盒式平均（48k -> 24k 用 decim=2） */
+static u32 gip_mic_take(s16 *out, u32 n, u32 decim)
+{
+    u32 need = n * decim;
+    u32 rd = s_mic_rd;
+    u32 wr = s_mic_wr;
+    u32 avail = (wr >= rd) ? (wr - rd) : (GIP_MIC_RING - rd + wr);
+    u32 i, j;
+
+    if (!decim || avail < need) {
+        return 0;
+    }
+    for (i = 0; i < n; i++) {
+        s32 acc = 0;
+        for (j = 0; j < decim; j++) {
+            acc += s_mic_ring[rd];
+            rd++;
+            if (rd >= GIP_MIC_RING) {
+                rd = 0;
+            }
+        }
+        out[i] = (s16)(acc / (s32)decim);
+    }
+    s_mic_rd = rd;
+    return n;
+}
+
 static void gip_audio_fill_in(struct usb_device_t *usb_device)
 {
     const usb_dev usb_id = usb_device2id(usb_device);
     u8 *d = s_iso_in_buf;
+    s16 mic[GIP_ISO_CAP_SAMPLES];
 
     d[0] = 0x60;
     d[1] = 0x21;
@@ -37,7 +96,10 @@ static void gip_audio_fill_in(struct usb_device_t *usb_device)
     d[3] = (u8)(2 + GIP_ISO_CAP_SAMPLES * 2);         /* 0x32 */
     d[4] = (u8)(GIP_ISO_STEREO_PCM & 0xFF);           /* flow = 192 */
     d[5] = (u8)(GIP_ISO_STEREO_PCM >> 8);
-    memset(&d[6], 0, GIP_ISO_CAP_SAMPLES * 2);        /* 麦克风暂为静音 */
+    if (!gip_mic_take(mic, GIP_ISO_CAP_SAMPLES, 2)) {
+        memset(mic, 0, sizeof(mic));                  /* 麦克风未激活时发静音 */
+    }
+    memcpy(&d[6], mic, sizeof(mic));
 
     s_in_seq++;
     if (!s_in_seq) {
@@ -103,6 +165,8 @@ void gip_audio_set_alt(struct usb_device_t *usb_device, u32 alt)
         s_out_pkts = 0;
         s_out_frames = 0;
         s_in_pkts = 0;
+        s_mic_wr = 0;
+        s_mic_rd = 0;
         s_iso_alt1 = 1;
 
         usb_g_set_intr_hander(usb_id, GIP_ISO_EP_OUT | USB_DIR_OUT, gip_audio_iso_out);
