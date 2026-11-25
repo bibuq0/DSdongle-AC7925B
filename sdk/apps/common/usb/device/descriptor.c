@@ -228,34 +228,7 @@ void get_string_ee(u8 *ptr)
 
 void get_product_str(u8 *ptr)
 {
-    /* P0-3 临时探针：产品名 = "DS5 <kHz>K<bSpeed>"。
-     * kHz 来自设备自己数的 SOF 中断（全速约 1，高速约 8），bSpeed 是 SDK 记录的枚举速度。
-     * 验证完成后恢复为固定 product_string_ds5。 */
-    extern struct usb_device_t *usb_id2device(const usb_dev usb_id);
-    extern u32 ds5_probe_sof_hz;
-    struct usb_device_t *dev = usb_id2device(1);
-    u8 name[16];
-    u32 khz = ds5_probe_sof_hz / 1000;
-    u8 spd = (dev ? dev->bSpeed : 0) % 10;
-    const char *prefix = "DS5 ";
-    int i;
-
-    if (khz > 9) {
-        khz = 9;
-    }
-    for (i = 0; i < 4; i++) {
-        name[2 + i * 2] = prefix[i];
-        name[3 + i * 2] = 0;
-    }
-    name[10] = (u8)('0' + khz);
-    name[11] = 0;
-    name[12] = 'K';
-    name[13] = 0;
-    name[14] = (u8)('0' + spd);
-    name[15] = 0;
-    name[0] = sizeof(name);
-    name[1] = USB_DT_STRING;
-    memcpy(ptr, name, sizeof(name));
+    memcpy(ptr, product_string_ds5, product_string_ds5[0]);
 }
 
 const u8 *usb_get_config_desc(void)

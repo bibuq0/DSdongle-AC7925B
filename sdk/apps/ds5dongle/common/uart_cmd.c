@@ -37,13 +37,6 @@ static void cmd_usb_start(void)
     usb_start(1,0);
 }
 
-/* 调试命令：F/G/J/K 切换 USB 速度组合，P 打印当前状态（量产前可移除） */
-static void cmd_fs_probe_1(void) { ds5_usb_fs_probe(1); }   /* 0x40 全速 */
-static void cmd_fs_probe_0(void) { ds5_usb_fs_probe(0); }   /* 0x60 高速 */
-static void cmd_fs_probe_2(void) { ds5_usb_fs_probe(2); }   /* 0x40 + DEVCTL bit1 */
-static void cmd_fs_probe_3(void) { ds5_usb_fs_probe(3); }   /* 0x60 + DEVCTL bit1 */
-static void cmd_fs_report(void)  { ds5_usb_fs_report(); }
-
 static void uart_cmd_post(void (*callback)(void))
 {
     int msg[] = {(int)callback, 0};
@@ -73,27 +66,6 @@ static void uart_cmd_rx_callback(u8 *packet, u32 size)
         case 'I':
             uart_cmd_cnt++;
             uart_cmd_post(bt_start_inquiry);
-            break;
-        /* 探针命令直接在 uart_cmd 任务里执行，绕开 app_core 投递链路 */
-        case 'F':
-            uart_cmd_cnt++;
-            cmd_fs_probe_1();
-            break;
-        case 'G':
-            uart_cmd_cnt++;
-            cmd_fs_probe_0();
-            break;
-        case 'J':
-            uart_cmd_cnt++;
-            cmd_fs_probe_2();
-            break;
-        case 'K':
-            uart_cmd_cnt++;
-            cmd_fs_probe_3();
-            break;
-        case 'P':
-            uart_cmd_cnt++;
-            cmd_fs_report();
             break;
         default:
             log_info("RX unknown 0x%02x", (unsigned)packet[i]);
