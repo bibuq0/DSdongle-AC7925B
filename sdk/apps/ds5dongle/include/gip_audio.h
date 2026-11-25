@@ -31,4 +31,7 @@ void gip_mic_write(const s16 *samples, u32 count);
 /* 蓝牙侧：DS5 0x31 报告里的麦克风 Opus 帧（71B）解码成 48kHz 单声道后写入 ring */
 void gip_mic_feed(const u8 *data, u16 len);
 
+/* ISO alt1 是否打开（音频流活跃） */
+u8 gip_audio_alt1_active(void);
+
 #endif

@@ -209,14 +209,19 @@ void gip_audio_set_alt(struct usb_device_t *usb_device, u32 alt)
         usb_g_set_sof_hander(usb_id, GIP_ISO_EP_IN, gip_audio_sof);
 
         ds5_bt_mic_status(1);   /* 告诉手柄开始推送麦克风 Opus 帧 */
-        log_info("iso audio alt1 open");
+        printf("[GIP_AUDIO]iso audio alt1 open\n");
     } else {
         s_iso_alt1 = 0;
         usb_clr_intr_rxe(usb_id, GIP_ISO_EP_OUT);
         usb_g_set_intr_hander(usb_id, GIP_ISO_EP_OUT | USB_DIR_OUT, NULL);
         usb_g_set_sof_hander(usb_id, GIP_ISO_EP_IN, NULL);
         ds5_bt_mic_status(0);
-        log_info("iso audio alt0 close, out=%u frames=%u in=%u",
-                 (unsigned)s_out_pkts, (unsigned)s_out_frames, (unsigned)s_in_pkts);
+        printf("[GIP_AUDIO]iso audio alt0 close, out=%u frames=%u in=%u\n",
+               (unsigned)s_out_pkts, (unsigned)s_out_frames, (unsigned)s_in_pkts);
     }
+}
+
+u8 gip_audio_alt1_active(void)
+{
+    return s_iso_alt1;
 }
