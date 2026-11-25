@@ -42,23 +42,19 @@ void ds5_bt_mic_status(int enable)
 
 void ds5_hid_input_report(const u8* packet, u16 size)
 {
-    /* 诊断：除 78 字节状态包外的其他输入报告（麦克风包等），打印前 30 个 */
-    {
-        static u32 other_cnt;
-        if (size != 78 && other_cnt < 30) {
-            other_cnt++;
-            log_info("IN rep len=%u id=0x%02x f=0x%02x", (unsigned)size,
-                     size > 0 ? packet[0] : 0, size > 1 ? packet[1] : 0);
-        }
+    /* 本工程的 BT 层送上来的是带 0xA1 HID 头的完整报告：
+     *   packet[0] = 0xA1（HIDP DATA input）
+     *   packet[1] = 报告 ID（0x31 = 完整状态/麦克风，0x01 = 简易状态）
+     *   packet[2] = seq / flags（bit1=1 表示本包是麦克风 Opus 帧）
+     *   packet[3..] = 载荷
+     * 只有 0x31 报告才做状态/麦克风处理，0x01 报告直接丢弃（长度不够，越界会误触发按键）。 */
+    if (size < 4 || packet[0] != 0xA1 || packet[1] != 0x31) {
+        return;
     }
 
-    /* DS5 在同一报告 ID 下复用两种载荷：flags bit1=1 表示这是麦克风 Opus 帧
-     * （数据从 packet+3 开始，典型 71 字节），否则才是手柄状态。 */
-    if (size >= 3 && ((packet[1] >> 1) & 1)) {
-        if (size > 3) {
-            log_info("MIC frame len=%u", (unsigned)(size - 3));
-            gip_mic_feed(packet + 3, (u16)(size - 3));
-        }
+    if ((packet[2] >> 1) & 1) {          /* 麦克风 Opus 帧 */
+        log_info("MIC frame len=%u", (unsigned)(size - 4));
+        gip_mic_feed(packet + 4, (u16)(size - 4));
         return;
     }
 
