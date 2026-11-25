@@ -22,12 +22,31 @@
 extern u8 ds5_usb_gip_mode;
 
 
+/* 通知手柄开启/关闭麦克风流：DS5 0x32 扩展输出，pkt[4]=0x03/0x02。
+ * 移植自 BL616 audio.c send_mic_status()，CRC 由 bt_hid_interrupt_send 统一填。 */
+void ds5_bt_mic_status(int enable)
+{
+    u8 pkt[142];
+    static u8 mic_seq;
+
+    memset(pkt, 0, sizeof(pkt));
+    pkt[0] = 0x32;
+    pkt[1] = (u8)((mic_seq & 0x0F) << 4);
+    mic_seq = (mic_seq + 1) & 0x0F;
+    pkt[2] = 0x91;          /* audio tag header */
+    pkt[3] = 1;
+    pkt[4] = enable ? 0x03 : 0x02;
+    bt_hid_interrupt_send(pkt, sizeof(pkt));
+    log_info("DS5 mic status -> %d", enable);
+}
+
 void ds5_hid_input_report(const u8* packet, u16 size)
 {
     /* DS5 在同一报告 ID 下复用两种载荷：flags bit1=1 表示这是麦克风 Opus 帧
      * （数据从 packet+3 开始，典型 71 字节），否则才是手柄状态。 */
     if (size >= 3 && ((packet[1] >> 1) & 1)) {
         if (size > 3) {
+            log_info("MIC frame len=%u", (unsigned)(size - 3));
             gip_mic_feed(packet + 3, (u16)(size - 3));
         }
         return;

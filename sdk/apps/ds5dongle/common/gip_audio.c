@@ -5,6 +5,11 @@
  *              PCM 从第 6 字节开始，48kHz 立体声 s16le，48 帧。
  * IN  包 54B ：cmd 0x60, 0x21, seq, len(0x32), flow(le16), 24 个 24kHz 单声道采样。
  */
+#define LOG_TAG_CONST       USB
+#define LOG_TAG             "[GIP_AUDIO]"
+#define LOG_INFO_ENABLE
+#include "debug.h"
+
 #include "system/includes.h"
 #include "usb/device/usb_stack.h"
 #include "asm/usb.h"
@@ -12,10 +17,8 @@
 #include "opus.h"
 #include "opus_pi32v2.h"
 
-#define LOG_TAG_CONST       USB
-#define LOG_TAG             "[GIP_AUDIO]"
-#define LOG_INFO_ENABLE
-#include "debug.h"
+/* 蓝牙侧：打开/关闭手柄麦克风流（DS5 0x32 输出报文） */
+extern void ds5_bt_mic_status(int enable);
 
 #define GIP_ISO_STEREO_PCM  192
 #define GIP_ISO_CAP_SAMPLES 24
@@ -205,12 +208,14 @@ void gip_audio_set_alt(struct usb_device_t *usb_device, u32 alt)
                         s_iso_in_buf, GIP_ISO_IN_MPS);
         usb_g_set_sof_hander(usb_id, GIP_ISO_EP_IN, gip_audio_sof);
 
+        ds5_bt_mic_status(1);   /* 告诉手柄开始推送麦克风 Opus 帧 */
         log_info("iso audio alt1 open");
     } else {
         s_iso_alt1 = 0;
         usb_clr_intr_rxe(usb_id, GIP_ISO_EP_OUT);
         usb_g_set_intr_hander(usb_id, GIP_ISO_EP_OUT | USB_DIR_OUT, NULL);
         usb_g_set_sof_hander(usb_id, GIP_ISO_EP_IN, NULL);
+        ds5_bt_mic_status(0);
         log_info("iso audio alt0 close, out=%u frames=%u in=%u",
                  (unsigned)s_out_pkts, (unsigned)s_out_frames, (unsigned)s_in_pkts);
     }
