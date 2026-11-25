@@ -42,6 +42,16 @@ void ds5_bt_mic_status(int enable)
 
 void ds5_hid_input_report(const u8* packet, u16 size)
 {
+    /* 诊断：除 78 字节状态包外的其他输入报告（麦克风包等），打印前 30 个 */
+    {
+        static u32 other_cnt;
+        if (size != 78 && other_cnt < 30) {
+            other_cnt++;
+            log_info("IN rep len=%u id=0x%02x f=0x%02x", (unsigned)size,
+                     size > 0 ? packet[0] : 0, size > 1 ? packet[1] : 0);
+        }
+    }
+
     /* DS5 在同一报告 ID 下复用两种载荷：flags bit1=1 表示这是麦克风 Opus 帧
      * （数据从 packet+3 开始，典型 71 字节），否则才是手柄状态。 */
     if (size >= 3 && ((packet[1] >> 1) & 1)) {
