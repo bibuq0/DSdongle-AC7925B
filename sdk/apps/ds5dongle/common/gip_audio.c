@@ -14,6 +14,8 @@
 #include "usb/device/usb_stack.h"
 #include "asm/usb.h"
 #include "gip_audio.h"
+#include "os_api.h"
+#include "task.h"
 #include "opus.h"
 #include "opus_pi32v2.h"
 
@@ -119,6 +121,31 @@ void gip_mic_feed(const u8 *data, u16 len)
 }
 
 /* 定时器任务上下文调用：解一帧 */
+/* 专用麦克风解码任务：opus_decode 需要几 KB 栈，定时器和 BT 回调的栈都不够 */
+static void gip_mic_task(void *priv)
+{
+    (void)priv;
+    while (1) {
+        if (s_mic_q_head != s_mic_q_tail) {
+            gip_mic_decode();
+        } else {
+            os_time_dly(1);
+        }
+    }
+}
+
+static void gip_mic_task_start(void)
+{
+    static u8 started;
+
+    if (!started) {
+        started = 1;
+        if (task_create(gip_mic_task, NULL, "gip_mic")) {
+            log_error("gip_mic task create failed");
+        }
+    }
+}
+
 void gip_mic_decode(void)
 {
     int n, err = 0;
@@ -239,6 +266,7 @@ void gip_audio_set_alt(struct usb_device_t *usb_device, u32 alt)
         usb_g_set_sof_hander(usb_id, GIP_ISO_EP_IN, gip_audio_sof);
 
         ds5_bt_mic_status(1);   /* 告诉手柄开始推送麦克风 Opus 帧 */
+        gip_mic_task_start();
         printf("[GIP_AUDIO]iso audio alt1 open\n");
     } else {
         s_iso_alt1 = 0;
