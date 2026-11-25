@@ -61,11 +61,6 @@ void ds5_usb_interrupt(u8* buf, u32 len)
     {
     case 0x02:
         {
-            /* 调试命令通道：报告 0x02 的载荷以 AA 55 开头时当作命令，避免占用 UART0 */
-            if (len >= 5 && buf[1] == 0xAA && buf[2] == 0x55) {
-                ds5_usb_cmd(buf[3]);
-                break;
-            }
             SetStateData state;
             memcpy(&state,buf + 1,len - 1);
             ds5_report_send_state(&state);

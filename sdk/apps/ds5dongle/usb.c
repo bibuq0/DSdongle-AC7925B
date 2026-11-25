@@ -25,7 +25,6 @@
 #include "ds5_report.h"
 #include "gip.h"
 
-static void fs_cmd_timer_start(void);
 
 /* 1 = GIP 厂商设备形态（单功能、全速、MS OS 1.0） */
 u8 ds5_usb_gip_mode;
@@ -228,7 +227,6 @@ void usb_start(const usb_dev usbfd, u32 class)
     custom_hid_set_tx_hook(usbfd, custom_hid_tx_handler);
     /* GIP 模式音频走厂商 ISO（接口 1），不经 UAC */
     ds5_audio_init();
-    fs_cmd_timer_start();
 }
 
 void usb_pause(const usb_dev usb_id)
@@ -272,86 +270,6 @@ int usb_audio_event_handler(void *evt)
     return FALSE;
 }
 
-/* ============================================================================
- * 调试探针：在 HUSB 上运行时切换到全速（GIP persona 需要）
- *
- *   mode 0 = 高速（0x60，清 DEVCTL bit1）
- *   mode 1 = 全速（0x40，清 DEVCTL bit1）
- *   mode 2 = 全速（0x40）+ DEVCTL bit1
- *   mode 3 = 高速（0x60）+ DEVCTL bit1
- *
- * 重新初始化后每秒打印一次 bSpeed / POWER / DEVCTL，确认链路速度后删除本段。
- * ==========================================================================*/
-extern u32 usb_ds5_power_init;   /* 定义在 apps/common/usb/device/usb_device.c */
-
-static u16 fs_probe_timer;
-static u32 fs_probe_mode = 0;
-
-/* SOF 中断计数：全速 ~1000/s，高速 ~8000/s，用来无串口判定链路速度 */
-u32 ds5_probe_sof_hz;
-static volatile u32 fs_sof_cnt;
-
-static void fs_sof_cb(struct usb_device_t *dev, u32 ep, u32 frame)
-{
-    (void)dev; (void)ep; (void)frame;
-    fs_sof_cnt++;
-}
-
-static void fs_probe_report(const char *tag)
-{
-    struct usb_device_t *dev = usb_id2device(1);
-
-    log_info("FS_PROBE %s mode=%u bSpeed=%u (1=FULL 2=HIGH) POWER=0x%02x DEVCTL=0x%02x",
-           tag, (unsigned)fs_probe_mode,
-           dev ? (unsigned)dev->bSpeed : 0xff,
-           (unsigned)(usb_read_power(1) & 0xff),
-           (unsigned)(usb_read_devctl(1) & 0xff));
-}
-
-static void fs_probe_tick(void *priv)
-{
-    (void)priv;
-    ds5_probe_sof_hz = fs_sof_cnt;
-    fs_sof_cnt = 0;
-    fs_probe_report("tick");
-}
-
-void ds5_usb_fs_report(void)
-{
-    fs_probe_report("query");
-}
-
-/* USB HID OUT 调试命令：ISR 里只置标志，实际切换放到 sys_timer 任务里做 */
-static volatile u8 fs_cmd_pending;
-static u16 fs_cmd_timer;
-
-static void fs_cmd_tick(void *priv)
-{
-    u8 c = fs_cmd_pending;
-
-    (void)priv;
-    if (!c) {
-        return;
-    }
-    fs_cmd_pending = 0;
-    log_info("USB CMD '%c'", c);
-    switch (c) {
-    case 'F': ds5_usb_fs_probe(1); break;
-    case 'G': ds5_usb_fs_probe(0); break;
-    case 'J': ds5_usb_fs_probe(2); break;
-    case 'K': ds5_usb_fs_probe(3); break;
-    case 'P': ds5_usb_fs_report(); break;
-    default:
-        log_info("USB CMD unknown 0x%02x", c);
-        break;
-    }
-}
-
-void ds5_usb_cmd(u8 c)
-{
-    fs_cmd_pending = c;
-}
-
 /* 调试用：开机就启动 USB（不做模式切换），保证主机侧随时可发命令 */
 void ds5_usb_autostart(void)
 {
@@ -359,76 +277,3 @@ void ds5_usb_autostart(void)
     usb_start(1, 0);
 }
 
-static void fs_cmd_timer_start(void)
-{
-    if (!fs_cmd_timer) {
-        fs_cmd_timer = sys_timer_add(NULL, fs_cmd_tick, 100);
-    }
-}
-
-void ds5_usb_fs_probe(u32 mode)
-{
-    u32 devctl;
-
-    fs_probe_mode = mode;
-    log_info("FS_PROBE switch -> mode=%u", (unsigned)mode);
-
-    usb_pause(1);
-    os_time_dly(10);                 /* 约 100ms，让主机看到断开 */
-
-    devctl = usb_read_devctl(1);
-    switch (mode) {
-    case 1:
-        usb_ds5_power_init = 0x40;
-        usb_write_devctl(1, devctl & ~BIT(1));
-        break;
-    case 2:
-        usb_ds5_power_init = 0x40;
-        usb_write_devctl(1, devctl | BIT(1));
-        break;
-    case 3:
-        usb_ds5_power_init = 0x60;
-        usb_write_devctl(1, devctl | BIT(1));
-        break;
-    default:
-        usb_ds5_power_init = 0x60;
-        usb_write_devctl(1, devctl & ~BIT(1));
-        break;
-    }
-
-    usb_start(1, 0);
-    usb_g_set_sof_hander(1, 0, fs_sof_cb);
-    usb_sofie_enable(1);
-
-    if (!fs_probe_timer) {
-        fs_probe_timer = sys_timer_add(NULL, fs_probe_tick, 1000);
-    }
-    fs_probe_report("started");
-}
-
-/* 串口 RX 不可靠时的自驱动版本：开机即启动 USB，之后每 6 秒循环切换
- * HS -> FS -> FS+DEVCTL -> HS+DEVCTL，速度由产品名字符串上报（见 descriptor.c）。*/
-static u8 fs_auto_mode;
-static u16 fs_auto_timer;
-
-static void fs_auto_tick(void *priv)
-{
-    (void)priv;
-    fs_auto_mode = (fs_auto_mode + 1) & 3;
-    ds5_usb_fs_probe(fs_auto_mode);
-}
-
-void ds5_usb_fs_autostart(void)
-{
-    if (fs_auto_timer) {
-        return;
-    }
-    log_info("FS_PROBE autostart");
-    usb_start(1, 0);
-    usb_g_set_sof_hander(1, 0, fs_sof_cb);
-    usb_sofie_enable(1);
-    if (!fs_probe_timer) {
-        fs_probe_timer = sys_timer_add(NULL, fs_probe_tick, 1000);
-    }
-    fs_auto_timer = sys_timer_add(NULL, fs_auto_tick, 6000);
-}
