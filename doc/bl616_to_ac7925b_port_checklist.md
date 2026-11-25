@@ -470,3 +470,22 @@ xboxgip 服务: Running
 
 **剩余工作**：麦克风回传（GIP IN 54B 目前发静音）、清理全部临时探针代码、
 persona 运行时切换、关闭 `CONFIG_DEBUG_ENABLE` 出 release 固件。
+
+---
+
+## 12. 麦克风回传：当前状态与明日待办（2026-11-25 收工）
+
+### 已打通
+- GIP 音频 alt1 打开后，`ds5_bt_mic_status(1)`（DS5 0x32 扩展输出，pkt[4]=0x03/0x02）每秒重发 → **手柄确实开始推流**：串口持续 `MIC frame len=75`
+- 输入报告解析修正：BT 层给的是带 `0xA1` 头的完整报文（`packet[1]`=报告 ID、`packet[2]`=flags、麦克风数据 `packet+4`）；`0x01` 简易报告不再被当成 63 字节状态解析（**GameBar 乱弹已消失**）
+- 栈溢出已解决：解码移到专用 `gip_mic` 任务（BT 回调和 5ms 定时器任务的栈都不够跑 `opus_decode`）
+
+### 遗留问题（明天从这里继续）
+1. **录音机无波形**。先确认解码到底有没有跑：
+   - `gip_audio.c` 里剩余的 `log_info` 打不出来（只有 `printf` 有效）→ 把 `gip_mic_decode()` 的关键日志改成 `printf`
+   - 加每 2 秒统计：进入队列帧数 / 解码成功帧数 / 写入 ring 的采样数
+2. **麦克风帧速率只有 1–2 帧/秒**（正常应 100 帧/秒）。怀疑 BT L2CAP 报道被丢（日志里出现过 `btprofile: qfull`），或每帧 `log_info` 本身拖慢回调 → 先去掉每帧日志再测速率。
+3. 若解码正常但 Windows 收不到：检查 GIP IN 54B 包是否真的在发（`gip_audio_alt1_active()` + `s_in_pkts` 统计）。
+
+### 提交记录
+`5f6b832` 报告解析修正 → `d763a1d` 解码移出回调 → `279f614` 专用解码任务。
