@@ -481,8 +481,8 @@ void ds5_audio_init(void)
     /* 参数与 BL616 参考实现保持一致（128k VBR / complexity 0 / 关闭预测 /
      * 带宽上限 24kHz），否则码流占用和手柄侧解码负载都和参考不同。 */
     opus_encoder_ctl(opus_enc,OPUS_SET_EXPERT_FRAME_DURATION(OPUS_FRAMESIZE_10_MS));
-    opus_encoder_ctl(opus_enc,OPUS_SET_BITRATE(160000));                          /* 160kbps CBR，正好填满 0x39 的 200B/10ms 槽位 */
-    opus_encoder_ctl(opus_enc,OPUS_SET_VBR(0));                             /* CBR */
+    opus_encoder_ctl(opus_enc,OPUS_SET_BITRATE(160000));                          /* 160kbps（VBR 目标码率） */
+    opus_encoder_ctl(opus_enc,OPUS_SET_VBR(1));                             /* VBR，同 BL616；不足 200 字节补零 */
     opus_encoder_ctl(opus_enc,OPUS_SET_COMPLEXITY(0));  /* BL616 原值 */
     opus_encoder_ctl(opus_enc,OPUS_SET_PREDICTION_DISABLED(1));  /* BL616 原值 */
     opus_encoder_ctl(opus_enc,OPUS_SET_MAX_BANDWIDTH(OPUS_BANDWIDTH_FULLBAND)); /* 全带宽，不做 24kHz 限制 */
