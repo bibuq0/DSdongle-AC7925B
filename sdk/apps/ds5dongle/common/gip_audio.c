@@ -177,13 +177,14 @@ static void gip_audio_fill_in(struct usb_device_t *usb_device)
         memset(mic, 0, sizeof(mic));                  /* 麦克风未激活时发静音 */
     }
     memcpy(&d[6], mic, sizeof(mic));
+    memset(&d[GIP_ISO_IN_PKT], 0, GIP_ISO_IN_MPS - GIP_ISO_IN_PKT);   /* 补零到端点最大包 */
 
     s_in_seq++;
     if (!s_in_seq) {
         s_in_seq = 1;
     }
     /* 传显式缓冲（此路径已验证不崩） */
-    usb_g_iso_write(usb_id, GIP_ISO_EP_IN, d, GIP_ISO_IN_PKT);
+    usb_g_iso_write(usb_id, GIP_ISO_EP_IN, d, GIP_ISO_IN_MPS);   /* 按最大包长度发，短包会让 SDK 分包除零 */
     s_in_pkts++;
 }
 
