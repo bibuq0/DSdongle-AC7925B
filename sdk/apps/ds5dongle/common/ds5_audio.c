@@ -280,17 +280,8 @@ static void ds5_audio_task(void* priv)
             log_error("haptics src push: %d", h_pret);
         }
 
-        // 51.2KHz -> 48KHz
-        int s_wlen = src_base_write(speaker_src, speaker_src_in, sizeof(speaker_src_in));
-        if (s_wlen != (int)sizeof(speaker_src_in))
-        {
-            log_error("speaker src write: %d/%d", s_wlen, (int)sizeof(speaker_src_in));
-        }
-        int s_pret = src_base_push_data_out(speaker_src);
-        if (s_pret)
-        {
-            log_error("speaker src push: %d", s_pret);
-        }
+        /* 48 kHz 直通（无需重采样） */
+        speaker_src_output(NULL, speaker_src_in, sizeof(speaker_src_in));
     }
 }
 
@@ -407,15 +398,11 @@ void ds5_audio_init(void)
         log_info("haptics hw src opened");
     }
 
-    speaker_src = src_base_open(SPEAKER_CHANNELS, 51200, 48000, AUDIO_ONLY_RESAMPLE);
-    if (!speaker_src)
-    {
-        log_error("speaker hw src open failed");
-    }else
-    {
-        src_base_set_output_handler(speaker_src, NULL, speaker_src_output);
-        log_info("speaker hw src opened");
-    }
+    /* UAC 扬声器本身就是 48000 Hz，与手柄需要的 48 kHz 一致，
+     * 不需要重采样（BL616 需要一个 51200->48000 的重采样器，是因为它那边
+     * 主机侧跑 51200）。这里直接旁路，避免 6.25% 的音频被白白丢掉。*/
+    speaker_src = NULL;
+    log_info("speaker直接旁路（48k，无需重采样）");
     /* Validate FFT normalization/order and the PI32V2 kernels before codec
        tasks start. Failed or disabled backends keep the software path. */
     opus_pi32v2_init();
@@ -475,7 +462,6 @@ void ds5_audio_init(void)
 
 
     if (!haptics_src ||
-        !speaker_src ||
         !queue_created ||
         sem_err ||
         opus_sem_err ||
