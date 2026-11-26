@@ -11,7 +11,7 @@
  */
 
 #define GIP_ISO_EP_OUT      0x03
-#define GIP_ISO_EP_IN       0x81    /* EP1 IN，避开 GIP 中断用的 EP2 IN(0x82) */
+#define GIP_ISO_EP_IN       0x83    /* EP3 IN：与 SDK 的 MIC_ISO_EP_IN 一致；0x81 的内部状态未初始化，iso_write 会 div0 */
 #define GIP_ISO_OUT_MPS     228
 #define GIP_ISO_IN_MPS      64
 #define GIP_ISO_INTERVAL    1
