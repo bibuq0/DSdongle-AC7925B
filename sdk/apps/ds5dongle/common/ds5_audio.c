@@ -31,6 +31,10 @@
 #define SPEAKER_CHANNELS 2
 #define SPEAKER_PCM_QUEUE_DEPTH 2
 
+/* 扬声器关闭后补发的静音周期数（与 BL616 一致） */
+#define SPK_TAIL_CYCLES 3
+static u8 spk_tail;
+
 #define HAPTICS_GAIN 2.0f
 
 #define PACKET_MODE 2
@@ -269,26 +273,43 @@ static void ds5_audio_opus_task(void* priv)
         /* 麦克风 Opus 解码：复用本任务的大栈（新建任务在本 SDK 里申请栈会失败） */
         gip_mic_decode();
         os_sem_set(&opus_sem, 0);
+        pcm_element element;
         if (queue_count(&spk_pcm_queue) == 0)
         {
-            /* 用超时而不是永久等待：麦克风解码也在这个任务里，扬声器空闲时
-             * 也必须周期性跑起来，否则麦克风只在有声音播放时才解码一帧。*/
-            os_sem_pend(&opus_sem, 1);
-            continue;
+            /* 扬声器刚关闭：再补 SPK_TAIL_CYCLES 个周期的全零 PCM 静音帧，
+             * 否则手柄侧会残留最后一段声音（与 BL616 的 SPK_TAIL_CYCLES 一致）。*/
+            if (spk_tail) {
+                spk_tail--;
+                memset(element.data, 0, sizeof(element.data));
+            } else {
+                /* 用超时而不是永久等待：麦克风解码也在这个任务里，扬声器空闲时
+                 * 也必须周期性跑起来，否则麦克风只在有声音播放时才解码一帧。*/
+                os_sem_pend(&opus_sem, 1);
+                continue;
+            }
         }
-        pcm_element element;
-        if (!queue_pop(&spk_pcm_queue, &element))
+        else if (!queue_pop(&spk_pcm_queue, &element))
         {
             log_error("spk_pcm_queue pop failed");
             continue;
         }
+        else
+        {
+            spk_tail = SPK_TAIL_CYCLES;
+        }
 
         u8 opus_data[SPEAKER_OPUS_SIZE];
+        memset(opus_data, 0, sizeof(opus_data));
         int encoded_len = opus_encode(opus_enc,element.data,480,opus_data,SPEAKER_OPUS_SIZE);
-        if (encoded_len != 200)
+        if (encoded_len <= 0 || encoded_len > SPEAKER_OPUS_SIZE)
         {
-            log_error("opus encode len mismatch: %d", encoded_len);
+            log_error("opus encode failed: %d", encoded_len);
             continue;
+        }
+        /* VBR 输出长度可变，0x39 的 Opus 槽位固定 200 字节 -> 尾部补零（同 BL616） */
+        if (encoded_len < SPEAKER_OPUS_SIZE)
+        {
+            memset(opus_data + encoded_len, 0, SPEAKER_OPUS_SIZE - encoded_len);
         }
         if (PACKET_MODE == 1)
         {
@@ -346,10 +367,14 @@ void ds5_audio_init(void)
     {
         log_error("opus encoder create failed: %d", opus_err);
     }
+    /* 参数与 BL616 参考实现保持一致（128k VBR / complexity 0 / 关闭预测 /
+     * 带宽上限 24kHz），否则码流占用和手柄侧解码负载都和参考不同。 */
     opus_encoder_ctl(opus_enc,OPUS_SET_EXPERT_FRAME_DURATION(OPUS_FRAMESIZE_10_MS));
-    opus_encoder_ctl(opus_enc,OPUS_SET_BITRATE(200 * 8 * 100));
-    opus_encoder_ctl(opus_enc,OPUS_SET_VBR(false));
-    opus_encoder_ctl(opus_enc,OPUS_SET_COMPLEXITY(4)); // max 10 in 320MHz
+    opus_encoder_ctl(opus_enc,OPUS_SET_BITRATE(128000));
+    opus_encoder_ctl(opus_enc,OPUS_SET_VBR(1));
+    opus_encoder_ctl(opus_enc,OPUS_SET_COMPLEXITY(0));
+    opus_encoder_ctl(opus_enc,OPUS_SET_PREDICTION_DISABLED(1));
+    opus_encoder_ctl(opus_enc,OPUS_SET_MAX_BANDWIDTH(OPUS_BANDWIDTH_SUPERWIDEBAND));
 
     bool queue_created = queue_init(&spk_pcm_queue, sizeof(pcm_element), SPEAKER_PCM_QUEUE_DEPTH);
     if (!queue_created)
