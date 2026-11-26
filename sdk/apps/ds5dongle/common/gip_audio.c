@@ -37,6 +37,7 @@ static u8  s_in_seq = 1;
 static volatile u32 s_out_pkts;
 static volatile u32 s_out_frames;
 static volatile u32 s_in_pkts;
+static u32 s_last_flow;
 
 void gip_mic_write(const s16 *samples, u32 count)
 {
@@ -141,7 +142,7 @@ static void gip_mic_task_start(void)
     if (!started) {
         started = 1;
         if (task_create(gip_mic_task, NULL, "gip_mic")) {
-            log_error("gip_mic task create failed");
+            printf("[GIP_AUDIO]gip_mic task create failed\n");
         }
     }
 }
@@ -158,11 +159,11 @@ void gip_mic_decode(void)
         s_mic_dec = opus_decoder_create(48000, 1, &err);
         if (err != OPUS_OK || !s_mic_dec) {
             s_mic_dec = NULL;
-            log_error("mic decoder create err=%d", err);
+            printf("[GIP_AUDIO]mic decoder create err=%d\n", err);
             s_mic_q_head = s_mic_q_tail;
             return;
         }
-        log_info("GIP mic decoder ready");
+        printf("[GIP_AUDIO]mic decoder ready\n");
     }
     n = opus_decode(s_mic_dec, s_mic_q[head], s_mic_qlen[head], s_mic_pcm, 480, 0);
     s_mic_q_head = (u8)((head + 1) % GIP_MIC_Q_DEPTH);
@@ -176,13 +177,14 @@ static void gip_audio_fill_in(struct usb_device_t *usb_device)
     const usb_dev usb_id = usb_device2id(usb_device);
     u8 *d = s_iso_in_buf;
     s16 mic[GIP_ISO_CAP_SAMPLES];
+    u32 flow = s_last_flow ? s_last_flow : GIP_ISO_STEREO_PCM;
 
     d[0] = 0x60;
     d[1] = 0x21;
     d[2] = s_in_seq;
     d[3] = (u8)(2 + GIP_ISO_CAP_SAMPLES * 2);         /* 0x32 */
-    d[4] = (u8)(GIP_ISO_STEREO_PCM & 0xFF);           /* flow = 192 */
-    d[5] = (u8)(GIP_ISO_STEREO_PCM >> 8);
+    d[4] = (u8)(flow & 0xFF);                         /* flow = 渲染侧 PCM 字节数 */
+    d[5] = (u8)(flow >> 8);
     if (!gip_mic_take(mic, GIP_ISO_CAP_SAMPLES, 2)) {
         memset(mic, 0, sizeof(mic));                  /* 麦克风未激活时发静音 */
     }
@@ -192,11 +194,13 @@ static void gip_audio_fill_in(struct usb_device_t *usb_device)
     if (!s_in_seq) {
         s_in_seq = 1;
     }
-    usb_g_iso_write(usb_id, GIP_ISO_EP_IN, d, GIP_ISO_IN_PKT);
+    /* 传 NULL：从 ep_config 注册的 DMA 缓冲发送，与 SDK 的 uac mic_transfer 一致 */
+    usb_g_iso_write(usb_id, GIP_ISO_EP_IN, NULL, GIP_ISO_IN_PKT);
     s_in_pkts++;
 }
 
-static void gip_audio_sof(struct usb_device_t *usb_device, u32 ep, u32 frame)
+/* IN 传输完成回调：发下一包（BL616 与 SDK uac 麦克风都是这个模型） */
+static void gip_audio_iso_in(struct usb_device_t *usb_device, u32 ep)
 {
     if (!s_iso_alt1) {
         return;
@@ -239,6 +243,7 @@ static void gip_audio_iso_out(struct usb_device_t *usb_device, u32 ep)
         return;
     }
     memcpy(lr, p + skip, frames * 4);
+    s_last_flow = frames * 4;
     s_out_pkts++;
     s_out_frames += frames;
     gip_audio_pcm_out(lr, frames);
@@ -263,7 +268,9 @@ void gip_audio_set_alt(struct usb_device_t *usb_device, u32 alt)
 
         usb_g_ep_config(usb_id, GIP_ISO_EP_IN | USB_DIR_IN, USB_ENDPOINT_XFER_ISOC, 1,
                         s_iso_in_buf, GIP_ISO_IN_MPS);
-        usb_g_set_sof_hander(usb_id, GIP_ISO_EP_IN, gip_audio_sof);
+        usb_g_set_intr_hander(usb_id, GIP_ISO_EP_IN | USB_DIR_IN, gip_audio_iso_in);
+        usb_enable_ep(usb_id, GIP_ISO_EP_IN);
+        gip_audio_fill_in(usb_device);      /* 先发一包，之后靠完成回调续发 */
 
         ds5_bt_mic_status(1);   /* 告诉手柄开始推送麦克风 Opus 帧 */
         gip_mic_task_start();
@@ -272,7 +279,7 @@ void gip_audio_set_alt(struct usb_device_t *usb_device, u32 alt)
         s_iso_alt1 = 0;
         usb_clr_intr_rxe(usb_id, GIP_ISO_EP_OUT);
         usb_g_set_intr_hander(usb_id, GIP_ISO_EP_OUT | USB_DIR_OUT, NULL);
-        usb_g_set_sof_hander(usb_id, GIP_ISO_EP_IN, NULL);
+        usb_g_set_intr_hander(usb_id, GIP_ISO_EP_IN | USB_DIR_IN, NULL);
         ds5_bt_mic_status(0);
         printf("[GIP_AUDIO]iso audio alt0 close, out=%u frames=%u in=%u\n",
                (unsigned)s_out_pkts, (unsigned)s_out_frames, (unsigned)s_in_pkts);
@@ -282,4 +289,9 @@ void gip_audio_set_alt(struct usb_device_t *usb_device, u32 alt)
 u8 gip_audio_alt1_active(void)
 {
     return s_iso_alt1;
+}
+
+u32 gip_audio_in_pkts(void)
+{
+    return s_in_pkts;
 }

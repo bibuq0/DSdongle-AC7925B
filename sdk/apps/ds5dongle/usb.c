@@ -97,11 +97,11 @@ static void gip_tick_cb(void *priv)
 
     if (!gip_log_ms || (now - gip_log_ms) > 2000) {
         gip_log_ms = now;
-        log_info("GIP st cfg=%d ready=%d hid=%d ctl=%d in=%u ok=%u fail=%u audio=%u",
+        log_info("GIP st cfg=%d ready=%d hid=%d ctl=%d in=%u ok=%u fail=%u audio=%u mic=%u",
                  gip_configured, gip_is_ready(), custom_hid_get_ready(1),
                  gip_control_pending(), (unsigned)gip_in_try,
                  (unsigned)gip_in_ok, (unsigned)gip_in_fail,
-                 (unsigned)g_ds5_audio_rx_bytes);
+                 (unsigned)g_ds5_audio_rx_bytes, (unsigned)gip_audio_in_pkts());
     }
 
     gip_tick(now);

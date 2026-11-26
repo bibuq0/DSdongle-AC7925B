@@ -37,4 +37,7 @@ void gip_mic_decode(void);
 /* ISO alt1 是否打开（音频流活跃） */
 u8 gip_audio_alt1_active(void);
 
+/* 已发送的 GIP ISO IN（麦克风）包数 */
+u32 gip_audio_in_pkts(void);
+
 #endif
