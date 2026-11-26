@@ -261,18 +261,11 @@ void gip_audio_set_alt(struct usb_device_t *usb_device, u32 alt)
                         s_iso_out_buf, GIP_ISO_OUT_MPS);
         usb_set_intr_rxe(usb_id, GIP_ISO_EP_OUT);
 
-        /* IN：enable_ep(不带DIR) → intr_hander → ep_config → 同步 kick
-         * 缓冲用本文件 .usb_fifo 段的静态数组 */
-        printf("[GIP_AUDIO]in1 enable_ep\n");
-        usb_enable_ep(usb_id, GIP_ISO_EP_IN);
-        printf("[GIP_AUDIO]in2 intr_hander\n");
-        usb_g_set_intr_hander(usb_id, GIP_ISO_EP_IN | USB_DIR_IN, gip_audio_iso_in);
-        printf("[GIP_AUDIO]in3 ep_config\n");
+                /* 已确认：本 SDK 的 usb_g_iso_write 对非音频类 ISO IN 会内部除零，
+         * 因此这里只做端点配置（不 kick、不启用完成回调），避免崩溃。
+         * 麦克风上行留待改用 UAC2/UAC1 音频类的 ISO IN 通道实现。 */
         usb_g_ep_config(usb_id, GIP_ISO_EP_IN | USB_DIR_IN, USB_ENDPOINT_XFER_ISOC, 1,
                         s_iso_in_buf, GIP_ISO_IN_MPS);
-        printf("[GIP_AUDIO]in4 kick\n");
-        gip_audio_fill_in(usb_device);      /* kick */
-        printf("[GIP_AUDIO]in5 kick done\n");
 
         ds5_bt_mic_status(1);   /* 告诉手柄开始推送麦克风 Opus 帧 */
         printf("[GIP_AUDIO]iso audio alt1 open\n");
