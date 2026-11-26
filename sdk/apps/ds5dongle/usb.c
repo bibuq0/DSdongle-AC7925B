@@ -1,4 +1,3 @@
-#include "system/includes.h"
 //
 // Created by awalol on 2026/9/28.
 //
@@ -161,7 +160,7 @@ static void custom_hid_set_report_handler(const usb_dev usb_id, void *priv, u8 *
     ds5_usb_set_report(buf, len);
 }
 
-static void uac_speaker_rx_handler(void *priv, void *data, int size) SEC(.cache_code)
+static void uac_speaker_rx_handler(void *priv, void *data, int size)
 {
     extern volatile u32 g_ds5_audio_rx_bytes;
     g_ds5_audio_rx_bytes += size;
@@ -187,7 +186,7 @@ void gip_audio_pcm_out(const s16 *lr, u32 frames)
     ds5_audio_rx((u8 *)buf, frames * 8);
 }
 
-static int uac_mic_tx_handler(void *priv, void *data, int size) SEC(.cache_code)
+static int uac_mic_tx_handler(void *priv, void *data, int size)
 {
     /* UAC1 麦克风：48kHz / 16bit / 2ch，每毫秒 48 帧 = 192 字节。
      * 数据源是手柄 BT 推来的 Opus 帧解码出的 48kHz 单声道 PCM ring，

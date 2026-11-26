@@ -1,4 +1,3 @@
-#include "system/includes.h"
 //
 // Created by awalol on 2026/10/1.
 //
@@ -92,7 +91,7 @@ static s16 spk_acc_in[SPK_IN_FRAMES * 2];
 static s16 spk_resamp_out[SPK_OUT_FRAMES * 2];
 static u32 spk_acc_pos;      /* 已累加帧数 */
 
-static void resample_512_480(const s16 *in, s16 *out) SEC(.cache_code)
+static void resample_512_480(const s16 *in, s16 *out)
 {
     for (int i = 0; i < SPK_OUT_FRAMES; i++) {
         u32 src_pos = (u32)i * 16;
@@ -142,7 +141,7 @@ static struct
     u8 data[200];
 } speaker_slot[2];
 
-void ds5_audio_rx(u8* data, u32 size) SEC(.cache_code)
+void ds5_audio_rx(u8* data, u32 size)
 {
     // keep 384
 
@@ -162,7 +161,7 @@ void ds5_audio_rx(u8* data, u32 size) SEC(.cache_code)
     }
 }
 
-static void ds5_bt_audio_send() SEC(.cache_code)
+static void ds5_bt_audio_send()
 {
     if (!haptics_slot[1].fresh || !speaker_slot[1].fresh)
     {
@@ -242,7 +241,7 @@ static int haptics_src_output(void* priv, void* data, int len)
     return len;
 }
 
-static int speaker_src_output(void* priv, void* data, int len) SEC(.cache_code)
+static int speaker_src_output(void* priv, void* data, int len)
 {
     s16* pcm = (s16*)data;
     int samples = len / sizeof(s16); // 交织的 2 声道
@@ -276,7 +275,7 @@ static int speaker_src_output(void* priv, void* data, int len) SEC(.cache_code)
     return len;
 }
 
-static void ds5_audio_task(void* priv) SEC(.cache_code)
+static void ds5_audio_task(void* priv)
 {
     s16 buffer[UAC_INPUT_FRAMES * UAC_CHANNELS];
 
@@ -353,7 +352,7 @@ static void ds5_audio_task(void* priv) SEC(.cache_code)
 
 /* 麦克风解码任务（核 1，与扬声器编码分开）：opus_decode 需要较大栈，
  * 单独成任务后不再受扬声器是否有数据影响。 */
-static void ds5_audio_mic_task(void *priv) SEC(.cache_code)
+static void ds5_audio_mic_task(void *priv)
 {
     (void)priv;
     while (1) {
@@ -368,7 +367,7 @@ void ds5_audio_speaker_closed(void)
     os_sem_post(&opus_sem);   /* 唤醒编码任务把静音帧发出去 */
 }
 
-static void ds5_audio_opus_task(void* priv) SEC(.cache_code)
+static void ds5_audio_opus_task(void* priv)
 {
     while (1)
     {
