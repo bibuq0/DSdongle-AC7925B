@@ -271,7 +271,9 @@ static void ds5_audio_opus_task(void* priv)
         os_sem_set(&opus_sem, 0);
         if (queue_count(&spk_pcm_queue) == 0)
         {
-            os_sem_pend(&opus_sem, 0);
+            /* 用超时而不是永久等待：麦克风解码也在这个任务里，扬声器空闲时
+             * 也必须周期性跑起来，否则麦克风只在有声音播放时才解码一帧。*/
+            os_sem_pend(&opus_sem, 1);
             continue;
         }
         pcm_element element;

@@ -254,6 +254,9 @@ void usb_start(const usb_dev usbfd, u32 class)
     }
 
     usb_device_mode(usbfd, class);
+    /* 先注册麦克风发送回调：麦克风流打开前 uac_mic_stream_read() 会因回调为空
+     * 打印 'N' 并送静音，注册放在这里可以避免窗口期 */
+    set_uac_mic_tx_handler(usbfd, NULL, uac_mic_tx_handler);
     custom_hid_set_rx_hook(usbfd, NULL, custom_hid_rx_handler);
     custom_hid_set_get_report_hook(usbfd, NULL, custom_hid_get_report_handler);
     custom_hid_set_set_report_hook(usbfd, NULL, custom_hid_set_report_handler);
@@ -293,6 +296,10 @@ int usb_audio_event_handler(void *evt)
         log_info("USB_AUDIO_MIC_OPEN");
         set_uac_mic_tx_handler(usb_id,NULL,uac_mic_tx_handler);
         ds5_bt_mic_status(1);       /* 让手柄开始推送麦克风 Opus 帧 */
+        break;
+    case USB_AUDIO_MIC_CLOSE:
+        /* SDK 在关闭时会清空 mic_tx_handler，这里补回，避免后续再打开时送静音 */
+        set_uac_mic_tx_handler(usb_id, NULL, uac_mic_tx_handler);
         break;
     case USB_AUDIO_SET_PLAY_VOL:
             int l = (int)((u32)value & 0xffff);

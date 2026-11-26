@@ -53,7 +53,13 @@ void ds5_hid_input_report(const u8* packet, u16 size)
     }
 
     if ((packet[2] >> 1) & 1) {          /* 麦克风 Opus 帧 */
-        log_info("MIC frame len=%u", (unsigned)(size - 4));
+        /* 每帧都打印会淹掉串口并拖慢 BT 回调，改成 1 秒一条统计 */
+        static u32 mic_log_cnt, mic_log_ms;
+        if (++mic_log_cnt >= 100) {
+            log_info("MIC frames=%u len=%u", (unsigned)mic_log_cnt, (unsigned)(size - 4));
+            mic_log_cnt = 0;
+            (void)mic_log_ms;
+        }
         gip_mic_feed(packet + 4, (u16)(size - 4));
         return;
     }
