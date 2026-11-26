@@ -177,23 +177,35 @@ static void gip_audio_fill_in(struct usb_device_t *usb_device)
     s_in_pkts++;
 }
 
-/* SOF 回调只在端点有传输完成时才来，因此首包必须由任务上下文补发 */
+/* ISO IN 端点需要有"第一包"才会开始完成回调链；但补包不能和 SET_INTERFACE 的
+ * 端点配置并发（会撞上 SDK 里的除零）。做法：alt1 打开后等 ~100ms（20 个 5ms tick）
+ * 再补首包，之后靠完成回调续发。 */
+static volatile u8 s_prime_wait;      /* 剩余等待的 5ms tick 数，0 = 不等 */
 static volatile u8 s_prime_needed;
 static struct usb_device_t *s_iso_dev;
+static volatile u32 s_in_intr;
 
 void gip_audio_prime(void)
 {
     if (!s_prime_needed || !s_iso_alt1 || !s_iso_dev) {
         return;
     }
+    if (s_prime_wait) {
+        s_prime_wait--;
+        return;
+    }
     s_prime_needed = 0;
     gip_audio_fill_in(s_iso_dev);
+    printf("[GIP_AUDIO]iso in primed\n");
 }
 
 static void gip_audio_iso_in(struct usb_device_t *usb_device, u32 ep)
 {
     if (!s_iso_alt1) {
         return;
+    }
+    if (!s_in_intr++) {
+        printf("[GIP_AUDIO]iso in first completion\n");
     }
     gip_audio_fill_in(usb_device);
 }
@@ -260,8 +272,10 @@ void gip_audio_set_alt(struct usb_device_t *usb_device, u32 alt)
                         s_iso_in_buf, GIP_ISO_IN_MPS);
         usb_enable_ep(usb_id, GIP_ISO_EP_IN);
         usb_g_set_intr_hander(usb_id, GIP_ISO_EP_IN | USB_DIR_IN, gip_audio_iso_in);
-        s_prime_needed = 1;     /* 首包由 gip_mic 任务补发（不能在 SET_INTERFACE 里写） */
         s_iso_dev = usb_device;
+        s_in_intr = 0;
+        s_prime_wait = 20;      /* ≈100ms 后再补首包，避开端点配置窗口 */
+        s_prime_needed = 1;
 
         ds5_bt_mic_status(1);   /* 告诉手柄开始推送麦克风 Opus 帧 */
         printf("[GIP_AUDIO]iso audio alt1 open\n");
@@ -271,6 +285,7 @@ void gip_audio_set_alt(struct usb_device_t *usb_device, u32 alt)
         usb_g_set_intr_hander(usb_id, GIP_ISO_EP_OUT | USB_DIR_OUT, NULL);
         usb_g_set_intr_hander(usb_id, GIP_ISO_EP_IN | USB_DIR_IN, NULL);
         s_prime_needed = 0;
+        s_prime_wait = 0;
         ds5_bt_mic_status(0);
         printf("[GIP_AUDIO]iso audio alt0 close, out=%u frames=%u in=%u\n",
                (unsigned)s_out_pkts, (unsigned)s_out_frames, (unsigned)s_in_pkts);
