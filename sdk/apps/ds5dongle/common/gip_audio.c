@@ -14,6 +14,7 @@
 #include "usb/device/usb_stack.h"
 #include "asm/usb.h"
 #include "gip_audio.h"
+#include "usb_config.h"
 #include "os_api.h"
 #include "task.h"
 #include "opus.h"
@@ -150,13 +151,20 @@ void gip_mic_decode(void)
     }
 }
 
+/* ISO IN 发送缓冲必须是 usb_alloc_ep_dmabuffer() 分配的 DMA 缓冲
+ *（照 SDK uac2 的 open_mic：enable_ep(不带DIR) → intr_hander → ep_config → kick） */
+static u8 *s_in_dma;
+
 static void gip_audio_fill_in(struct usb_device_t *usb_device)
 {
     const usb_dev usb_id = usb_device2id(usb_device);
-    u8 *d = s_iso_in_buf;
+    u8 *d = s_in_dma;
     s16 mic[GIP_ISO_CAP_SAMPLES];
     u32 flow = s_last_flow ? s_last_flow : GIP_ISO_STEREO_PCM;
 
+    if (!d) {
+        return;
+    }
     d[0] = 0x60;
     d[1] = 0x21;
     d[2] = s_in_seq;
@@ -172,41 +180,25 @@ static void gip_audio_fill_in(struct usb_device_t *usb_device)
     if (!s_in_seq) {
         s_in_seq = 1;
     }
-    /* 传显式缓冲（此路径已验证不崩；NULL 缓冲曾触发 div0） */
-    usb_g_iso_write(usb_id, GIP_ISO_EP_IN, d, GIP_ISO_IN_PKT);
+    /* 传 NULL：从 ep_config 注册的 DMA 缓冲发送（与 uac2 mic_transfer 一致） */
+    usb_g_iso_write(usb_id, GIP_ISO_EP_IN, NULL, GIP_ISO_IN_PKT);
     s_in_pkts++;
 }
 
-/* ISO IN 端点需要有"第一包"才会开始完成回调链；但补包不能和 SET_INTERFACE 的
- * 端点配置并发（会撞上 SDK 里的除零）。做法：alt1 打开后等 ~100ms（20 个 5ms tick）
- * 再补首包，之后靠完成回调续发。 */
-static volatile u8 s_prime_wait;      /* 剩余等待的 5ms tick 数，0 = 不等 */
-static volatile u8 s_prime_needed;
-static struct usb_device_t *s_iso_dev;
-static volatile u32 s_in_intr;
-
-void gip_audio_prime(void)
-{
-    if (!s_prime_needed || !s_iso_alt1 || !s_iso_dev) {
-        return;
-    }
-    if (s_prime_wait) {
-        s_prime_wait--;
-        return;
-    }
-    s_prime_needed = 0;
-    gip_audio_fill_in(s_iso_dev);
-    printf("[GIP_AUDIO]iso in primed\n");
-}
-
-/* SOF 驱动发送（当前唯一不崩的路径） */
-static void gip_audio_sof(struct usb_device_t *usb_device, u32 ep, u32 frame)
+/* IN 传输完成回调：续发下一包 */
+static void gip_audio_iso_in(struct usb_device_t *usb_device, u32 ep)
 {
     if (!s_iso_alt1) {
         return;
     }
     gip_audio_fill_in(usb_device);
 }
+
+/* 首包已在 alt1 打开时同步发出，这里不再需要 */
+void gip_audio_prime(void)
+{
+}
+
 
 static void gip_audio_iso_out(struct usb_device_t *usb_device, u32 ep)
 {
@@ -266,11 +258,18 @@ void gip_audio_set_alt(struct usb_device_t *usb_device, u32 alt)
                         s_iso_out_buf, GIP_ISO_OUT_MPS);
         usb_set_intr_rxe(usb_id, GIP_ISO_EP_OUT);
 
-        usb_g_ep_config(usb_id, GIP_ISO_EP_IN | USB_DIR_IN, USB_ENDPOINT_XFER_ISOC, 1,
-                        s_iso_in_buf, GIP_ISO_IN_MPS);
-        /* 只用 SOF 驱动发送：enable_ep / intr_hander 在 ISO IN 上会触发 SDK 除零（已验证两次） */
-        usb_g_set_sof_hander(usb_id, GIP_ISO_EP_IN, gip_audio_sof);
-        s_iso_dev = usb_device;
+        /* IN：严格照 SDK uac2 open_mic 的顺序
+         *   enable_ep(不带DIR) → set_intr_hander → ep_config(DMA缓冲) → kick 首包 */
+        usb_enable_ep(usb_id, GIP_ISO_EP_IN);
+        s_in_dma = usb_alloc_ep_dmabuffer(usb_id, GIP_ISO_EP_IN | USB_DIR_IN, GIP_ISO_IN_MPS);
+        if (!s_in_dma) {
+            printf("[GIP_AUDIO]iso in dma alloc failed\n");
+        } else {
+            usb_g_set_intr_hander(usb_id, GIP_ISO_EP_IN | USB_DIR_IN, gip_audio_iso_in);
+            usb_g_ep_config(usb_id, GIP_ISO_EP_IN | USB_DIR_IN, USB_ENDPOINT_XFER_ISOC, 1,
+                            s_in_dma, GIP_ISO_IN_MPS);
+            gip_audio_fill_in(usb_device);      /* kick */
+        }
 
         ds5_bt_mic_status(1);   /* 告诉手柄开始推送麦克风 Opus 帧 */
         printf("[GIP_AUDIO]iso audio alt1 open\n");
@@ -278,9 +277,13 @@ void gip_audio_set_alt(struct usb_device_t *usb_device, u32 alt)
         s_iso_alt1 = 0;
         usb_clr_intr_rxe(usb_id, GIP_ISO_EP_OUT);
         usb_g_set_intr_hander(usb_id, GIP_ISO_EP_OUT | USB_DIR_OUT, NULL);
+        usb_clr_intr_txe(usb_id, GIP_ISO_EP_IN);
         usb_g_set_intr_hander(usb_id, GIP_ISO_EP_IN | USB_DIR_IN, NULL);
-        s_prime_needed = 0;
-        s_prime_wait = 0;
+        usb_g_isr_wait_exit(usb_id);
+        if (s_in_dma) {
+            usb_free_ep_dmabuffer(usb_id, s_in_dma);
+            s_in_dma = NULL;
+        }
         ds5_bt_mic_status(0);
         printf("[GIP_AUDIO]iso audio alt0 close, out=%u frames=%u in=%u\n",
                (unsigned)s_out_pkts, (unsigned)s_out_frames, (unsigned)s_in_pkts);
