@@ -292,6 +292,10 @@ int usb_audio_event_handler(void *evt)
         log_info("USB_AUDIO_PLAY_OPEN");
         set_uac_speaker_rx_handler(usb_id, NULL, uac_speaker_rx_handler);
         break;
+    case USB_AUDIO_PLAY_CLOSE:
+        log_info("USB_AUDIO_PLAY_CLOSE");
+        ds5_audio_speaker_closed();     /* 补静音尾巴帧，避免手柄残留最后一段 */
+        break;
     case USB_AUDIO_MIC_OPEN:
         log_info("USB_AUDIO_MIC_OPEN");
         set_uac_mic_tx_handler(usb_id,NULL,uac_mic_tx_handler);
