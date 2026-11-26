@@ -122,11 +122,14 @@ void gip_mic_feed(const u8 *data, u16 len)
 }
 
 /* 定时器任务上下文调用：解一帧 */
+void gip_audio_prime(void);
+
 /* 专用麦克风解码任务：opus_decode 需要几 KB 栈，定时器和 BT 回调的栈都不够 */
 static void gip_mic_task(void *priv)
 {
     (void)priv;
     while (1) {
+        gip_audio_prime();      /* alt1 打开后补发首包（任务上下文，安全） */
         if (s_mic_q_head != s_mic_q_tail) {
             gip_mic_decode();
         } else {
@@ -199,8 +202,20 @@ static void gip_audio_fill_in(struct usb_device_t *usb_device)
     s_in_pkts++;
 }
 
-/* SOF 驱动发送：SET_INTERFACE 上下文里同步 iso_write 会触发 div0，改回 SOF */
-static void gip_audio_sof(struct usb_device_t *usb_device, u32 ep, u32 frame)
+/* SOF 回调只在端点有传输完成时才来，因此首包必须由任务上下文补发 */
+static volatile u8 s_prime_needed;
+static struct usb_device_t *s_iso_dev;
+
+void gip_audio_prime(void)
+{
+    if (!s_prime_needed || !s_iso_alt1 || !s_iso_dev) {
+        return;
+    }
+    s_prime_needed = 0;
+    gip_audio_fill_in(s_iso_dev);
+}
+
+static void gip_audio_iso_in(struct usb_device_t *usb_device, u32 ep)
 {
     if (!s_iso_alt1) {
         return;
@@ -269,7 +284,9 @@ void gip_audio_set_alt(struct usb_device_t *usb_device, u32 alt)
         usb_g_ep_config(usb_id, GIP_ISO_EP_IN | USB_DIR_IN, USB_ENDPOINT_XFER_ISOC, 1,
                         s_iso_in_buf, GIP_ISO_IN_MPS);
         usb_enable_ep(usb_id, GIP_ISO_EP_IN);
-        usb_g_set_sof_hander(usb_id, GIP_ISO_EP_IN, gip_audio_sof);
+        usb_g_set_intr_hander(usb_id, GIP_ISO_EP_IN | USB_DIR_IN, gip_audio_iso_in);
+        s_prime_needed = 1;     /* 首包由 gip_mic 任务补发（不能在 SET_INTERFACE 里写） */
+        s_iso_dev = usb_device;
 
         ds5_bt_mic_status(1);   /* 告诉手柄开始推送麦克风 Opus 帧 */
         gip_mic_task_start();
@@ -278,7 +295,8 @@ void gip_audio_set_alt(struct usb_device_t *usb_device, u32 alt)
         s_iso_alt1 = 0;
         usb_clr_intr_rxe(usb_id, GIP_ISO_EP_OUT);
         usb_g_set_intr_hander(usb_id, GIP_ISO_EP_OUT | USB_DIR_OUT, NULL);
-        usb_g_set_sof_hander(usb_id, GIP_ISO_EP_IN, NULL);
+        usb_g_set_intr_hander(usb_id, GIP_ISO_EP_IN | USB_DIR_IN, NULL);
+        s_prime_needed = 0;
         ds5_bt_mic_status(0);
         printf("[GIP_AUDIO]iso audio alt0 close, out=%u frames=%u in=%u\n",
                (unsigned)s_out_pkts, (unsigned)s_out_frames, (unsigned)s_in_pkts);
