@@ -418,8 +418,8 @@ void ds5_audio_init(void)
     opus_encoder_ctl(opus_enc,OPUS_SET_EXPERT_FRAME_DURATION(OPUS_FRAMESIZE_10_MS));
     opus_encoder_ctl(opus_enc,OPUS_SET_BITRATE(160000));                          /* 160kbps CBR，正好填满 0x39 的 200B/10ms 槽位 */
     opus_encoder_ctl(opus_enc,OPUS_SET_VBR(0));                             /* CBR */
-    opus_encoder_ctl(opus_enc,OPUS_SET_COMPLEXITY(0));  /* BL616 原值：实测 complexity 5 要 5.6~6ms/10ms 帧，会掉帧 */
-    opus_encoder_ctl(opus_enc,OPUS_SET_PREDICTION_DISABLED(1));
+    opus_encoder_ctl(opus_enc,OPUS_SET_COMPLEXITY(3));  /* 全带宽下 0 会产生可闻嘶声，3 是音质/CPU 平衡点 */
+    opus_encoder_ctl(opus_enc,OPUS_SET_PREDICTION_DISABLED(0));  /* 允许预测，降低量化噪声嘶声 */
     opus_encoder_ctl(opus_enc,OPUS_SET_MAX_BANDWIDTH(OPUS_BANDWIDTH_FULLBAND)); /* 全带宽，不做 24kHz 限制 */
 
     bool queue_created = queue_init(&spk_pcm_queue, sizeof(pcm_element), SPEAKER_PCM_QUEUE_DEPTH);
