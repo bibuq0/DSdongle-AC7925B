@@ -16,7 +16,10 @@
 #include "timer.h"
 #include "ds5_report.h"
 #include "usb/device/usb_stack.h"
-#include "gip.h"
+
+
+/* DS5 麦克风 Opus 帧固定长度（与 BL616 参考实现一致） */
+#define DS5_MIC_OPUS_SIZE   71
 #include "gip_audio.h"
 
 extern u8 ds5_usb_gip_mode;
@@ -53,14 +56,19 @@ void ds5_hid_input_report(const u8* packet, u16 size)
     }
 
     if ((packet[2] >> 1) & 1) {          /* 麦克风 Opus 帧 */
-        /* 每帧都打印会淹掉串口并拖慢 BT 回调，改成 1 秒一条统计 */
-        static u32 mic_log_cnt, mic_log_ms;
-        if (++mic_log_cnt >= 100) {
-            log_info("MIC frames=%u len=%u", (unsigned)mic_log_cnt, (unsigned)(size - 4));
-            mic_log_cnt = 0;
-            (void)mic_log_ms;
+        /* 与 BL616 一致：DS5 麦克风 Opus 帧固定 71 字节，报告尾部还有若干字节
+         * （序列/校验），整段喂给解码器会产生"噪声混人声"。*/
+        u16 n = (u16)(size - 4);
+        if (n > DS5_MIC_OPUS_SIZE) {
+            n = DS5_MIC_OPUS_SIZE;
         }
-        gip_mic_feed(packet + 4, (u16)(size - 4));
+        /* 每帧都打印会淹掉串口并拖慢 BT 回调，改成 1 秒一条统计 */
+        static u32 mic_log_cnt;
+        if (++mic_log_cnt >= 100) {
+            log_info("MIC frames=%u len=%u", (unsigned)mic_log_cnt, (unsigned)n);
+            mic_log_cnt = 0;
+        }
+        gip_mic_feed(packet + 4, n);
         return;
     }
 
