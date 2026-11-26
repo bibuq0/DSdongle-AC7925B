@@ -186,8 +186,31 @@ void gip_audio_pcm_out(const s16 *lr, u32 frames)
     ds5_audio_rx((u8 *)buf, frames * 8);
 }
 
-static int uac_mic_tx_handler(void *priv, void *data, int size) {
-    memset(data,0,size);
+static int uac_mic_tx_handler(void *priv, void *data, int size)
+{
+    /* UAC1 麦克风：48kHz / 16bit / 2ch，每毫秒 48 帧 = 192 字节。
+     * 数据源是手柄 BT 推来的 Opus 帧解码出的 48kHz 单声道 PCM ring，
+     * 这里取同样的 48k 采样（decim=1）复制到左右声道。 */
+    s16 *out = (s16 *)data;
+    s16 mono[96];
+    u32 frames = (u32)size / 4;         /* 每帧 2ch * 2B */
+    u32 i, got;
+
+    if (!out || !size) {
+        return 0;
+    }
+    if (frames > 96) {
+        frames = 96;
+    }
+    got = gip_mic_take_48k(mono, frames);
+    for (i = 0; i < frames; i++) {
+        s16 v = (i < got) ? mono[i] : 0;
+        out[i * 2 + 0] = v;
+        out[i * 2 + 1] = v;
+    }
+    if (frames * 4 < (u32)size) {
+        memset((u8 *)data + frames * 4, 0, (u32)size - frames * 4);
+    }
     return size;
 }
 
@@ -268,6 +291,7 @@ int usb_audio_event_handler(void *evt)
     case USB_AUDIO_MIC_OPEN:
         log_info("USB_AUDIO_MIC_OPEN");
         set_uac_mic_tx_handler(usb_id,NULL,uac_mic_tx_handler);
+        ds5_bt_mic_status(1);       /* 让手柄开始推送麦克风 Opus 帧 */
         break;
     case USB_AUDIO_SET_PLAY_VOL:
             int l = (int)((u32)value & 0xffff);

@@ -95,6 +95,12 @@ static u32 gip_mic_take(s16 *out, u32 n, u32 decim)
     return n;
 }
 
+/* UAC1 麦克风用：直接取 48kHz 单声道采样（不抽取），供 usb.c 的 tx handler 使用 */
+u32 gip_mic_take_48k(s16 *out, u32 n)
+{
+    return gip_mic_take(out, n, 1);
+}
+
 static OpusDecoder *s_mic_dec;
 /* 麦克风 Opus 帧队列：BT 回调里只拷贝，解码放到 5ms 定时器任务里做，
  * 避免在 CPU1 的 BT 回调栈上跑 opus_decode（会栈溢出）。 */
