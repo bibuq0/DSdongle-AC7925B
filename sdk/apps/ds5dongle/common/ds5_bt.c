@@ -21,6 +21,7 @@
 /* DS5 麦克风 Opus 帧固定长度（与 BL616 参考实现一致） */
 #define DS5_MIC_OPUS_SIZE   71
 #include "gip_audio.h"
+#include "crc.h"
 
 extern u8 ds5_usb_gip_mode;
 
@@ -39,6 +40,14 @@ void ds5_bt_mic_status(int enable)
     pkt[2] = 0x91;          /* audio tag header */
     pkt[3] = 1;
     pkt[4] = enable ? 0x03 : 0x02;
+    {
+        /* 0x32 也要写 CRC32（seed 0xA2），与 BL616 send_mic_status 一致 */
+        uint32_t crc = crc32_seeded(pkt, sizeof(pkt) - 4, 0xA2);
+        pkt[sizeof(pkt) - 4] = (u8)(crc & 0xFF);
+        pkt[sizeof(pkt) - 3] = (u8)((crc >> 8) & 0xFF);
+        pkt[sizeof(pkt) - 2] = (u8)((crc >> 16) & 0xFF);
+        pkt[sizeof(pkt) - 1] = (u8)((crc >> 24) & 0xFF);
+    }
     bt_hid_interrupt_send(pkt, sizeof(pkt));
     log_info("DS5 mic status -> %d", enable);
 }

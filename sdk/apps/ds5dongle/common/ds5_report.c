@@ -100,6 +100,21 @@ void ds5_report_state_reset()
     memcpy(&state, state_init_data, sizeof(state_init_data));
 }
 
+
+/* 所有 BT 输出包（0x31/0x32/0x35/0x36/0x39）末尾 4 字节都要写 CRC32，
+ * seed 0xA2，覆盖除末尾 4 字节外的全部内容（与 BL616 的 ds5_crc32 一致）。
+ * 之前只有 0x39 写了 CRC，其余全为 0，手柄会降低接受度/丢弃部分字段。*/
+static void ds5_bt_output_crc(u8 *pkt, u16 size)
+{
+    if (size < 5) {
+        return;
+    }
+    uint32_t crc = crc32_seeded(pkt, (size_t)(size - 4), 0xA2);
+    pkt[size - 4] = (u8)(crc & 0xFF);
+    pkt[size - 3] = (u8)((crc >> 8) & 0xFF);
+    pkt[size - 2] = (u8)((crc >> 16) & 0xFF);
+    pkt[size - 1] = (u8)((crc >> 24) & 0xFF);
+}
 void ds5_report_send_state(const SetStateData* state)
 {
     u8 packet[78] = {0};
@@ -108,6 +123,7 @@ void ds5_report_send_state(const SetStateData* state)
     reportSeqCounter = (reportSeqCounter + 1) & 0x0F;
     packet[2] = 0x10;
     memcpy(packet + 3,state,sizeof(SetStateData));
+    ds5_bt_output_crc(packet, sizeof(packet));
     bt_hid_interrupt_send(packet,sizeof(packet));
 }
 
@@ -119,6 +135,7 @@ void ds5_report_send_state_raw(const u8 *data, const u8 len)
     reportSeqCounter = (reportSeqCounter + 1) & 0x0F;
     packet[2] = 0x10;
     memcpy(packet + 3,data,len);
+    ds5_bt_output_crc(packet, sizeof(packet));
     bt_hid_interrupt_send(packet,sizeof(packet));
 }
 
@@ -140,7 +157,8 @@ void ds5_report_send_haptics(const s8* haptics)
     pkt[10] = 0x12 | 0 << 6 | 1 << 7;
     pkt[11] = 64;
     memcpy(pkt + 12, haptics, 64);
-    bt_hid_interrupt_send(pkt,sizeof(pkt));
+    ds5_bt_output_crc(pkt, sizeof(pkt));
+    bt_hid_interrupt_send(pkt, sizeof(pkt));
 }
 
 void ds5_report_send_speaker_haptics(const u8* speaker,const s8* haptics)
@@ -167,7 +185,9 @@ void ds5_report_send_speaker_haptics(const u8* speaker,const s8* haptics)
     pkt[i++] = 64;
     memcpy(pkt + i, haptics, 64);
 
-    bt_hid_interrupt_send(pkt,sizeof(pkt));
+    ds5_bt_output_crc(pkt, sizeof(pkt));
+
+    bt_hid_interrupt_send(pkt, sizeof(pkt));
 }
 
 void ds5_report_send_state_speaker_haptics(const u8* speaker,const s8* haptics) {
@@ -197,7 +217,9 @@ void ds5_report_send_state_speaker_haptics(const u8* speaker,const s8* haptics) 
     pkt[i++] = 64;
     memcpy(pkt + i, haptics, 64);
 
-    bt_hid_interrupt_send(pkt,sizeof(pkt));
+    ds5_bt_output_crc(pkt, sizeof(pkt));
+
+    bt_hid_interrupt_send(pkt, sizeof(pkt));
 }
 
 void ds5_report_send_double_speaker_haptics(const u8* speaker, const u8* speaker2, const s8* haptics, const s8* haptics2)
@@ -251,6 +273,8 @@ void ds5_report_send_double_speaker_haptics(const u8* speaker, const u8* speaker
         pkt[sizeof(pkt) - 2] = (uint8_t)((crc >> 16) & 0xFF);
         pkt[sizeof(pkt) - 1] = (uint8_t)((crc >> 24) & 0xFF);
     }
+
+    ds5_bt_output_crc(pkt, sizeof(pkt));
 
     bt_hid_interrupt_send(pkt, sizeof(pkt));
 
