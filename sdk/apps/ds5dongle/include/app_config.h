@@ -17,8 +17,12 @@
 
 /* GIP persona 开关：1 = Xbox One/Series（GIP）形态——单功能厂商设备 FF/47/D0 + MS OS 1.0
  * XGIP10 + 全速 + 厂商 ISO 音频；0 = 正常 DualSense（UAC2 4ch）形态。
- * 已实测：输入/震动/音频均可用。量产前应改为运行时 persona 切换。*/
-#define DS5_GIP_PROBE                           1
+ * 已实测：输入/震动/音频均可用。量产前应改为运行时 persona 切换。
+ *
+ * 现状（2026-11）：GIP 形态除"麦克风上行"外全部就绪；本 SDK 的 usb_g_iso_write()
+ * 对非音频类 ISO IN 端点会内部除零（详见 doc/jieli_iso_in_question.md），
+ * 故暂时关闭 GIP，回到 DualSense 形态开发，麦克风改走 UAC2 麦克风通道。*/
+#define DS5_GIP_PROBE                           0
 
 
 //*********************************************************************************//
