@@ -199,13 +199,11 @@ void gip_audio_prime(void)
     printf("[GIP_AUDIO]iso in primed\n");
 }
 
-static void gip_audio_iso_in(struct usb_device_t *usb_device, u32 ep)
+/* SOF 驱动发送（当前唯一不崩的路径） */
+static void gip_audio_sof(struct usb_device_t *usb_device, u32 ep, u32 frame)
 {
     if (!s_iso_alt1) {
         return;
-    }
-    if (!s_in_intr++) {
-        printf("[GIP_AUDIO]iso in first completion\n");
     }
     gip_audio_fill_in(usb_device);
 }
@@ -270,12 +268,9 @@ void gip_audio_set_alt(struct usb_device_t *usb_device, u32 alt)
 
         usb_g_ep_config(usb_id, GIP_ISO_EP_IN | USB_DIR_IN, USB_ENDPOINT_XFER_ISOC, 1,
                         s_iso_in_buf, GIP_ISO_IN_MPS);
-        usb_enable_ep(usb_id, GIP_ISO_EP_IN);
-        usb_g_set_intr_hander(usb_id, GIP_ISO_EP_IN | USB_DIR_IN, gip_audio_iso_in);
+        /* 只用 SOF 驱动发送：enable_ep / intr_hander 在 ISO IN 上会触发 SDK 除零（已验证两次） */
+        usb_g_set_sof_hander(usb_id, GIP_ISO_EP_IN, gip_audio_sof);
         s_iso_dev = usb_device;
-        s_in_intr = 0;
-        s_prime_wait = 20;      /* ≈100ms 后再补首包，避开端点配置窗口 */
-        s_prime_needed = 1;
 
         ds5_bt_mic_status(1);   /* 告诉手柄开始推送麦克风 Opus 帧 */
         printf("[GIP_AUDIO]iso audio alt1 open\n");
