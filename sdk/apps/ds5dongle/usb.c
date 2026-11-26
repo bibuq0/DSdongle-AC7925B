@@ -228,9 +228,10 @@ void usb_start(const usb_dev usbfd, u32 class)
 #if DS5_GIP_PROBE
     ds5_usb_gip_mode = 1;
 #endif
-    if (ds5_usb_gip_mode && ds5_usb_started) {
-        /* 手柄连接/重连时 ds5_bt 会再调一次；GIP 会话已经在跑，不能再枚举一次 */
-        log_info("usb_start skipped: GIP session already running");
+    if (ds5_usb_started) {
+        /* 手柄连接/重连时 ds5_bt 会再调一次；USB 会话已经在跑，不能再枚举一次
+         * （重复 usb_device_mode 会导致 USB 栈内部除零复位）*/
+        log_info("usb_start skipped: usb session already running");
         return;
     }
     ds5_usb_started = 1;
