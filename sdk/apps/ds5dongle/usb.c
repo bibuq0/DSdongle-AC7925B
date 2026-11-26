@@ -77,6 +77,9 @@ static void gip_tick_cb(void *priv)
 
     (void)priv;
 
+    /* alt1 打开后补发麦克风 ISO IN 首包（此任务上下文写显式缓冲是安全的） */
+    gip_audio_prime();
+
     /* 手柄对 0x32 开麦报文可能要求周期性重发：音频流活跃时每秒发一次 */
     if (gip_audio_alt1_active()) {
         static u32 mic_req_ms;

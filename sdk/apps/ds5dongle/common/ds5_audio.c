@@ -16,6 +16,7 @@
 #include "asm/src.h"
 #include "opus.h"
 #include "opus_pi32v2.h"
+#include "gip_audio.h"
 
 #define UAC_CBUF_SIZE (1 * 1024)
 #define UAC_CHANNELS 4
@@ -265,6 +266,8 @@ static void ds5_audio_opus_task(void* priv)
 {
     while (1)
     {
+        /* 麦克风 Opus 解码：复用本任务的大栈（新建任务在本 SDK 里申请栈会失败） */
+        gip_mic_decode();
         os_sem_set(&opus_sem, 0);
         if (queue_count(&spk_pcm_queue) == 0)
         {

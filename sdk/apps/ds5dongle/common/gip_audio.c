@@ -121,34 +121,9 @@ void gip_mic_feed(const u8 *data, u16 len)
     s_mic_q_tail = next;
 }
 
-/* 定时器任务上下文调用：解一帧 */
+/* 首包补发由 5ms 定时器任务调用；解码由 ds5_audio_opus_task 调用
+ *（新建任务的栈申请在本 SDK 里会失败，因此复用已有任务）。 */
 void gip_audio_prime(void);
-
-/* 专用麦克风解码任务：opus_decode 需要几 KB 栈，定时器和 BT 回调的栈都不够 */
-static void gip_mic_task(void *priv)
-{
-    (void)priv;
-    while (1) {
-        gip_audio_prime();      /* alt1 打开后补发首包（任务上下文，安全） */
-        if (s_mic_q_head != s_mic_q_tail) {
-            gip_mic_decode();
-        } else {
-            os_time_dly(1);
-        }
-    }
-}
-
-static void gip_mic_task_start(void)
-{
-    static u8 started;
-
-    if (!started) {
-        started = 1;
-        if (task_create(gip_mic_task, NULL, "gip_mic")) {
-            printf("[GIP_AUDIO]gip_mic task create failed\n");
-        }
-    }
-}
 
 void gip_mic_decode(void)
 {
@@ -289,7 +264,6 @@ void gip_audio_set_alt(struct usb_device_t *usb_device, u32 alt)
         s_iso_dev = usb_device;
 
         ds5_bt_mic_status(1);   /* 告诉手柄开始推送麦克风 Opus 帧 */
-        gip_mic_task_start();
         printf("[GIP_AUDIO]iso audio alt1 open\n");
     } else {
         s_iso_alt1 = 0;
