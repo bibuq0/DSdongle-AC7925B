@@ -59,6 +59,63 @@ static s8 haptics_buf[HAPTICS_BUF_SIZE];
 static u8 haptics_buf_pos;
 static u32 haptics_src_out_cnt;
 
+
+/* ---- 扬声器 512 -> 480 多相 sinc 重采样（与 BL616 参考实现一致） ----
+ * 主机侧 48kHz，每 512 帧(10.67ms)累加一次，重采样成 480 帧(10ms)一帧 Opus。
+ * 系数为离线计算的 q15 定点，运行时只有 int32 乘加，无需浮点库。*/
+#define SPK_IN_FRAMES    512
+#define SPK_OUT_FRAMES   480
+#define SINC_HALF_TAPS   4
+#define SINC_TAPS        8
+#define RESAMP_PHASES    15
+
+static const s16 sinc_q15[RESAMP_PHASES][SINC_TAPS] = {
+    {    76,   -640,   1463,  30721,   2035,  -1434,    620,    -73},
+    {    51,   -313,      0,  30216,   4234,  -2133,    799,    -86},
+    {    25,      0,  -1266,  29378,   6562,  -2787,    953,    -97},
+    {     0,    289,  -2329,  28228,   8982,  -3374,   1076,   -104},
+    {   -24,    547,  -3185,  26789,  11455,  -3870,   1163,   -107},
+    {   -46,    768,  -3834,  25091,  13939,  -4254,   1210,   -106},
+    {   -65,    948,  -4281,  23165,  16394,  -4505,   1214,   -102},
+    {   -81,   1083,  -4534,  21048,  18777,  -4604,   1172,    -93},
+    {   -93,   1172,  -4604,  18777,  21048,  -4534,   1083,    -81},
+    {  -102,   1214,  -4505,  16394,  23165,  -4281,    948,    -65},
+    {  -106,   1210,  -4254,  13939,  25091,  -3834,    768,    -46},
+    {  -107,   1163,  -3870,  11455,  26789,  -3185,    547,    -24},
+    {  -104,   1076,  -3374,   8982,  28228,  -2329,    289,      0},
+    {   -97,    953,  -2787,   6562,  29378,  -1266,      0,     25},
+    {   -86,    799,  -2133,   4234,  30216,      0,   -313,     51},
+};
+
+static s16 spk_acc_in[SPK_IN_FRAMES * 2];
+static s16 spk_resamp_out[SPK_OUT_FRAMES * 2];
+static u32 spk_acc_pos;      /* 已累加帧数 */
+
+static void resample_512_480(const s16 *in, s16 *out)
+{
+    for (int i = 0; i < SPK_OUT_FRAMES; i++) {
+        u32 src_pos = (u32)i * 16;
+        int center = (int)(src_pos / RESAMP_PHASES);
+        int phase  = (int)(src_pos % RESAMP_PHASES);
+        const s16 *c = sinc_q15[phase];
+        s32 sum_l = (1 << 14);
+        s32 sum_r = (1 << 14);
+
+        for (int t = 0; t < SINC_TAPS; t++) {
+            int idx = center - (SINC_HALF_TAPS - 1) + t;
+            if (idx < 0) {
+                idx = 0;
+            } else if (idx >= SPK_IN_FRAMES) {
+                idx = SPK_IN_FRAMES - 1;
+            }
+            sum_l += (s32)in[idx * 2 + 0] * c[t];
+            sum_r += (s32)in[idx * 2 + 1] * c[t];
+        }
+        out[i * 2 + 0] = (s16)(sum_l >> 15);
+        out[i * 2 + 1] = (s16)(sum_r >> 15);
+    }
+}
+
 static void* speaker_src;
 static s16 speaker_src_in[UAC_INPUT_FRAMES * HAPTICS_CHANNELS];
 // SRC
@@ -280,8 +337,16 @@ static void ds5_audio_task(void* priv)
             log_error("haptics src push: %d", h_pret);
         }
 
-        /* 48 kHz 直通（无需重采样） */
-        speaker_src_output(NULL, speaker_src_in, sizeof(speaker_src_in));
+        /* 累加到 512 帧后做一次 512->480 多相 sinc 重采样（与 BL616 一致） */
+        for (int i = 0; i < UAC_INPUT_FRAMES; i++) {
+            spk_acc_in[spk_acc_pos * 2 + 0] = speaker_src_in[i * 2 + 0];
+            spk_acc_in[spk_acc_pos * 2 + 1] = speaker_src_in[i * 2 + 1];
+            if (++spk_acc_pos >= SPK_IN_FRAMES) {
+                spk_acc_pos = 0;
+                resample_512_480(spk_acc_in, spk_resamp_out);
+                speaker_src_output(NULL, spk_resamp_out, sizeof(spk_resamp_out));
+            }
+        }
     }
 }
 
