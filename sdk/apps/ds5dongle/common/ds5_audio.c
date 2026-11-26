@@ -34,6 +34,7 @@
 /* 扬声器关闭后补发的静音周期数（与 BL616 一致） */
 #define SPK_TAIL_CYCLES 3
 static u8 spk_tail;
+static u8 spk_running;   /* 扬声器是否有数据在流（用于只在停止瞬间补尾巴） */
 
 #define HAPTICS_GAIN 2.0f
 
@@ -315,8 +316,13 @@ static void ds5_audio_opus_task(void* priv)
         pcm_element element;
         if (queue_count(&spk_pcm_queue) == 0)
         {
-            /* 扬声器刚关闭：再补 SPK_TAIL_CYCLES 个周期的全零 PCM 静音帧，
-             * 否则手柄侧会残留最后一段声音（与 BL616 的 SPK_TAIL_CYCLES 一致）。*/
+            /* 扬声器刚从"有数据"变成"没数据"：补 SPK_TAIL_CYCLES 个静音帧，
+             * 之后真正停止。注意 spk_tail 只在这次状态切换时置位，
+             * 不能每个真实帧都重置，否则会「1 真 + 3 静音」交替 -> 声音被切断。*/
+            if (spk_running) {
+                spk_running = 0;
+                spk_tail = SPK_TAIL_CYCLES;
+            }
             if (spk_tail) {
                 spk_tail--;
                 memset(element.data, 0, sizeof(element.data));
@@ -332,7 +338,8 @@ static void ds5_audio_opus_task(void* priv)
         }
         else
         {
-            spk_tail = SPK_TAIL_CYCLES;
+            /* 有真实数据在流：只标记状态，不重置尾巴计数 */
+            spk_running = 1;
         }
 
         u8 opus_data[SPEAKER_OPUS_SIZE];
