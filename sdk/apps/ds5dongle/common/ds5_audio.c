@@ -266,12 +266,23 @@ static void ds5_audio_task(void* priv)
     }
 }
 
+/* 麦克风解码任务（核 1，与扬声器编码分开）：opus_decode 需要较大栈，
+ * 单独成任务后不再受扬声器是否有数据影响。 */
+static void ds5_audio_mic_task(void *priv)
+{
+    (void)priv;
+    while (1) {
+        gip_mic_decode();
+        os_time_dly(1);      /* 10ms 一次，对应一帧 Opus */
+    }
+}
+
 static void ds5_audio_opus_task(void* priv)
 {
     while (1)
     {
-        /* 麦克风 Opus 解码：复用本任务的大栈（新建任务在本 SDK 里申请栈会失败） */
-        gip_mic_decode();
+        /* 扬声器编码：麦克风解码已拆到独立的 mic_proc 任务（同在核 1），
+         * 这里可以恢复永久等待，空闲时不再空转。 */
         os_sem_set(&opus_sem, 0);
         pcm_element element;
         if (queue_count(&spk_pcm_queue) == 0)
@@ -282,9 +293,7 @@ static void ds5_audio_opus_task(void* priv)
                 spk_tail--;
                 memset(element.data, 0, sizeof(element.data));
             } else {
-                /* 用超时而不是永久等待：麦克风解码也在这个任务里，扬声器空闲时
-                 * 也必须周期性跑起来，否则麦克风只在有声音播放时才解码一帧。*/
-                os_sem_pend(&opus_sem, 1);
+                os_sem_pend(&opus_sem, 0);
                 continue;
             }
         }
@@ -408,12 +417,19 @@ void ds5_audio_init(void)
         log_error("bt audio send task create failed: %d", task_err);
     }
 
+    int mic_task_err = task_create(ds5_audio_mic_task, NULL, "mic_proc");
+    if (mic_task_err)
+    {
+        log_error("mic task create failed: %d", mic_task_err);
+    }
+
 
     if (!haptics_src ||
         !speaker_src ||
         !queue_created ||
         sem_err ||
         opus_sem_err ||
+        mic_task_err ||
         task_err ||
         opus_task_err ||
         opus_err)
