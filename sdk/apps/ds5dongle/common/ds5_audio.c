@@ -49,6 +49,10 @@ static OS_SEM uac_sem;
 static OS_SEM opus_sem;
 static volatile bool task_created = false;
 
+/* 诊断计数：每秒打印一次，确认上游送数速率是否符合实时 */
+static volatile u32 st_rx_bytes, st_in_frames, st_src_frames, st_elements;
+static u32 st_log_ms;
+
 static void* haptics_src;
 static s16 haptics_src_in[UAC_INPUT_FRAMES * HAPTICS_CHANNELS];
 static s8 haptics_buf[HAPTICS_BUF_SIZE];
@@ -89,6 +93,7 @@ void ds5_audio_rx(u8* data, u32 size)
         return;
     }
 
+    st_rx_bytes += size;
     if (cbuf_is_write_able(&uac_cbuf, size) < size)
     {
         return;
@@ -183,6 +188,7 @@ static int speaker_src_output(void* priv, void* data, int len)
 {
     s16* pcm = (s16*)data;
     int samples = len / sizeof(s16); // 交织的 2 声道
+    st_src_frames += (u32)(samples / 2);
 
     if (speaker_src_out_cnt < 4)
     {
@@ -204,6 +210,7 @@ static int speaker_src_output(void* priv, void* data, int len)
                 queue_pop(&spk_pcm_queue, NULL);
             }
             queue_push(&spk_pcm_queue, &element);
+            st_elements++;
             os_sem_post(&opus_sem);
         }
     }
@@ -229,6 +236,27 @@ static void ds5_audio_task(void* priv)
         if (rlen != UAC_INPUT_FRAMES)
         {
             continue;
+        }
+        st_in_frames += UAC_INPUT_FRAMES;
+
+        /* 每秒一条统计：确认主机送数速率是否符合实时（正常 48k 帧/秒） */
+        {
+            u32 now = sys_timer_get_ms();
+            if (st_log_ms == 0) {
+                st_log_ms = now;
+            } else if (now - st_log_ms >= 1000) {
+                u32 dt = now - st_log_ms;
+                log_info("RX %u B/s in %u fr/s src %u fr/s elem %u/s",
+                         (unsigned)(st_rx_bytes * 1000 / dt),
+                         (unsigned)(st_in_frames * 1000 / dt),
+                         (unsigned)(st_src_frames * 1000 / dt),
+                         (unsigned)(st_elements * 1000 / dt));
+                st_rx_bytes = 0;
+                st_in_frames = 0;
+                st_src_frames = 0;
+                st_elements = 0;
+                st_log_ms = now;
+            }
         }
 
         // 取出第 3、4 声道（haptics），整理成连续的 2 声道数据
