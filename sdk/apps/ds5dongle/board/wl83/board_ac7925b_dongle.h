@@ -13,7 +13,7 @@
 //                                   时钟配置                                      //
 //*********************************************************************************//
 #define TCFG_OSC_FREQUENCY                  24000000
-#define TCFG_SYS_CLK                        192000000         //240M,192M,160M,120M,96M,80M,64M,60M,48M,40M,32M,24M，其他值时启用SYS_PLL
+#define TCFG_SYS_CLK                        240000000         //192M->240M（保守档；320M 为 BL616 同频，可再提）
 // #define TCFG_SYS_CLK                        320000000         //360M,320M,240M,192M,160M,120M,96M,80M,64M,60M,48M,40M,32M,24M，其他值时启用SYS_PLL(最高支持360M)
 #define TCFG_LSB_CLK                        48000000          //96M,80M,60M,48M,40M,24M,20M,12M
 #define TCFG_HSB_CLK_DIV                    2                 //HSB_CLK = SYS_CLK / HSB_CLK_DIV
