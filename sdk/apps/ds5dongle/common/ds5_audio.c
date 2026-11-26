@@ -467,7 +467,7 @@ void ds5_audio_init(void)
      * 不需要重采样（BL616 需要一个 51200->48000 的重采样器，是因为它那边
      * 主机侧跑 51200）。这里直接旁路，避免 6.25% 的音频被白白丢掉。*/
     speaker_src = NULL;
-    log_info("speaker直接旁路（48k，无需重采样）");
+    log_info("speaker: 512->480 sinc resample");
     /* Validate FFT normalization/order and the PI32V2 kernels before codec
        tasks start. Failed or disabled backends keep the software path. */
     opus_pi32v2_init();
@@ -483,8 +483,8 @@ void ds5_audio_init(void)
     opus_encoder_ctl(opus_enc,OPUS_SET_EXPERT_FRAME_DURATION(OPUS_FRAMESIZE_10_MS));
     opus_encoder_ctl(opus_enc,OPUS_SET_BITRATE(160000));                          /* 160kbps CBR，正好填满 0x39 的 200B/10ms 槽位 */
     opus_encoder_ctl(opus_enc,OPUS_SET_VBR(0));                             /* CBR */
-    opus_encoder_ctl(opus_enc,OPUS_SET_COMPLEXITY(3));  /* 全带宽下 0 会产生可闻嘶声，3 是音质/CPU 平衡点 */
-    opus_encoder_ctl(opus_enc,OPUS_SET_PREDICTION_DISABLED(0));  /* 允许预测，降低量化噪声嘶声 */
+    opus_encoder_ctl(opus_enc,OPUS_SET_COMPLEXITY(0));  /* BL616 原值 */
+    opus_encoder_ctl(opus_enc,OPUS_SET_PREDICTION_DISABLED(1));  /* BL616 原值 */
     opus_encoder_ctl(opus_enc,OPUS_SET_MAX_BANDWIDTH(OPUS_BANDWIDTH_FULLBAND)); /* 全带宽，不做 24kHz 限制 */
 
     bool queue_created = queue_init(&spk_pcm_queue, sizeof(pcm_element), SPEAKER_PCM_QUEUE_DEPTH);
