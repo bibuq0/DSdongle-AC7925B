@@ -15,6 +15,7 @@
 #define LOG_DEBUG_ENABLE
 #include "debug.h"
 #include "ds5_state.h"
+#include "crc.h"
 
 struct report
 {
@@ -199,38 +200,61 @@ void ds5_report_send_state_speaker_haptics(const u8* speaker,const s8* haptics) 
     bt_hid_interrupt_send(pkt,sizeof(pkt));
 }
 
-void ds5_report_send_double_speaker_haptics(const u8* speaker, const u8* speaker2,const s8* haptics, const s8* haptics2)
+void ds5_report_send_double_speaker_haptics(const u8* speaker, const u8* speaker2, const s8* haptics, const s8* haptics2)
 {
+    /* 结构与 BL616 完全一致：
+     *   [0]     0x39
+     *   [1]     seq << 4
+     *   [2..9]  0x91 头（6 字段、0x7E、buf_len x4、packetCounter）
+     *   [10..139] 0xD2 触觉（2 x 64 字节）
+     *   [140..541] 0xD3 扬声器（2 x 200 字节 Opus）
+     *   [543..546] CRC32（seed 0xA2，覆盖前 543 字节）
+     * 之前我们漏了 CRC、且触觉/扬声器顺序相反，手柄对 0x39 有校验，
+     * 这正是扬声器声音不纯净的原因。*/
     u16 i = 0;
     uint8_t pkt[547] = {0};
+
     pkt[i++] = 0x39;
     pkt[i++] = reportSeqCounter << 4;
     reportSeqCounter = (reportSeqCounter + 1) & 0x0F;
-    pkt[i++] = 0x11 | 0 << 6 | 1 << 7;
+
+    pkt[i++] = 0x91;            /* tag: audio control header */
     pkt[i++] = 6;
-    pkt[i++] = false ? 0b01111111 : 0b01111110;
-    const u8 buf_len = 40;
-    pkt[i++] = buf_len; // VolumeHeadphones - guess but no work
-    pkt[i++] = buf_len; // VolumeMic - guess but no work
-    pkt[i++] = buf_len; // VolumeSpeaker - guess but no work
-    pkt[i++] = buf_len; // AudioBufferLength
-    pkt[i++] = packetCounter;
+    pkt[i++] = 0x7E;            /* mic disabled */
+    const u8 buf_len = 56;      /* BL616 默认 audio_buffer_length */
+    pkt[i++] = buf_len;
+    pkt[i++] = buf_len;
+    pkt[i++] = buf_len;
+    pkt[i++] = buf_len;
     packetCounter += 2;
-    pkt[i++] = 0x13 | 1 << 6 | 1 << 7;
+    pkt[i++] = packetCounter;
+
+    pkt[i++] = 0xD2;            /* tag: haptics (double frame) */
+    pkt[i++] = 64;
+    memcpy(pkt + i, haptics, 64);
+    i += 64;
+    memcpy(pkt + i, haptics2, 64);
+    i += 64;
+
+    pkt[i++] = 0xD3;            /* tag: speaker (double frame) */
     pkt[i++] = 200;
     memcpy(pkt + i, speaker, 200);
     i += 200;
     memcpy(pkt + i, speaker2, 200);
     i += 200;
-    pkt[i++] = 0x12 | 1 << 6 | 1 << 7;
-    pkt[i++] = 64;
-    memcpy(pkt + i, haptics, 64);
-    i += 64;
-    memcpy(pkt + i, haptics2, 64);
 
-    bt_hid_interrupt_send(pkt,sizeof(pkt));
+    /* 末尾 4 字节 CRC32 */
+    {
+        uint32_t crc = crc32_seeded(pkt, sizeof(pkt) - 4, 0xA2);
+        pkt[sizeof(pkt) - 4] = (uint8_t)(crc & 0xFF);
+        pkt[sizeof(pkt) - 3] = (uint8_t)((crc >> 8) & 0xFF);
+        pkt[sizeof(pkt) - 2] = (uint8_t)((crc >> 16) & 0xFF);
+        pkt[sizeof(pkt) - 1] = (uint8_t)((crc >> 24) & 0xFF);
+    }
+
+    bt_hid_interrupt_send(pkt, sizeof(pkt));
 
     u8 state[63];
-    ds5_state_copy_volume_state(state,sizeof(state));
-    ds5_report_send_state_raw(state,sizeof(state));
+    ds5_state_copy_volume_state(state, sizeof(state));
+    ds5_report_send_state_raw(state, sizeof(state));
 }
