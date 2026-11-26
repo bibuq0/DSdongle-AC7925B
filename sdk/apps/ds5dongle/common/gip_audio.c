@@ -194,13 +194,13 @@ static void gip_audio_fill_in(struct usb_device_t *usb_device)
     if (!s_in_seq) {
         s_in_seq = 1;
     }
-    /* 传 NULL：从 ep_config 注册的 DMA 缓冲发送，与 SDK 的 uac mic_transfer 一致 */
-    usb_g_iso_write(usb_id, GIP_ISO_EP_IN, NULL, GIP_ISO_IN_PKT);
+    /* 传显式缓冲（此路径已验证不崩；NULL 缓冲曾触发 div0） */
+    usb_g_iso_write(usb_id, GIP_ISO_EP_IN, d, GIP_ISO_IN_PKT);
     s_in_pkts++;
 }
 
-/* IN 传输完成回调：发下一包（BL616 与 SDK uac 麦克风都是这个模型） */
-static void gip_audio_iso_in(struct usb_device_t *usb_device, u32 ep)
+/* SOF 驱动发送：SET_INTERFACE 上下文里同步 iso_write 会触发 div0，改回 SOF */
+static void gip_audio_sof(struct usb_device_t *usb_device, u32 ep, u32 frame)
 {
     if (!s_iso_alt1) {
         return;
@@ -268,9 +268,8 @@ void gip_audio_set_alt(struct usb_device_t *usb_device, u32 alt)
 
         usb_g_ep_config(usb_id, GIP_ISO_EP_IN | USB_DIR_IN, USB_ENDPOINT_XFER_ISOC, 1,
                         s_iso_in_buf, GIP_ISO_IN_MPS);
-        usb_g_set_intr_hander(usb_id, GIP_ISO_EP_IN | USB_DIR_IN, gip_audio_iso_in);
         usb_enable_ep(usb_id, GIP_ISO_EP_IN);
-        gip_audio_fill_in(usb_device);      /* 先发一包，之后靠完成回调续发 */
+        usb_g_set_sof_hander(usb_id, GIP_ISO_EP_IN, gip_audio_sof);
 
         ds5_bt_mic_status(1);   /* 告诉手柄开始推送麦克风 Opus 帧 */
         gip_mic_task_start();
@@ -279,7 +278,7 @@ void gip_audio_set_alt(struct usb_device_t *usb_device, u32 alt)
         s_iso_alt1 = 0;
         usb_clr_intr_rxe(usb_id, GIP_ISO_EP_OUT);
         usb_g_set_intr_hander(usb_id, GIP_ISO_EP_OUT | USB_DIR_OUT, NULL);
-        usb_g_set_intr_hander(usb_id, GIP_ISO_EP_IN | USB_DIR_IN, NULL);
+        usb_g_set_sof_hander(usb_id, GIP_ISO_EP_IN, NULL);
         ds5_bt_mic_status(0);
         printf("[GIP_AUDIO]iso audio alt0 close, out=%u frames=%u in=%u\n",
                (unsigned)s_out_pkts, (unsigned)s_out_frames, (unsigned)s_in_pkts);
