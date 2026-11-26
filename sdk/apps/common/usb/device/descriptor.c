@@ -84,6 +84,54 @@ static const u8 product_string_ds5[] = {
     'r', 0x00,
 };
 
+/* GIP(Xbox) persona 的产品名：VID/PID 已是 Xbox 的，名字也要一致，
+ * 否则 Windows 会显示成 DualSense 手柄。 */
+static const u8 product_string_gip[] = {
+    50,
+    USB_DT_STRING,
+    // Xbox Wireless Controller
+    'X', 0x00,
+    'b', 0x00,
+    'o', 0x00,
+    'x', 0x00,
+    ' ', 0x00,
+    'W', 0x00,
+    'i', 0x00,
+    'r', 0x00,
+    'e', 0x00,
+    'l', 0x00,
+    'e', 0x00,
+    's', 0x00,
+    's', 0x00,
+    ' ', 0x00,
+    'C', 0x00,
+    'o', 0x00,
+    'n', 0x00,
+    't', 0x00,
+    'r', 0x00,
+    'o', 0x00,
+    'l', 0x00,
+    'l', 0x00,
+    'e', 0x00,
+    'r', 0x00,
+};
+
+/* GIP(Xbox) persona 的厂商名 */
+static const u8 manufacture_string_gip[] = {
+    20,
+    USB_DT_STRING,
+    // Microsoft
+    'M', 0x00,
+    'i', 0x00,
+    'c', 0x00,
+    'r', 0x00,
+    'o', 0x00,
+    's', 0x00,
+    'o', 0x00,
+    'f', 0x00,
+    't', 0x00,
+};
+
 static const u8 MANUFACTURE_STR[] = {
     62,
     USB_DT_STRING,
@@ -166,6 +214,12 @@ void get_language_str(u8 *ptr)
 
 void get_manufacture_str(u8 *ptr)
 {
+    extern u8 ds5_usb_gip_mode;
+
+    if (ds5_usb_gip_mode) {
+        memcpy(ptr, manufacture_string_gip, manufacture_string_gip[0]);
+        return;
+    }
     memcpy(ptr, MANUFACTURE_STR, MANUFACTURE_STR[0]);
 }
 
@@ -228,7 +282,13 @@ void get_string_ee(u8 *ptr)
 
 void get_product_str(u8 *ptr)
 {
-    memcpy(ptr, product_string_ds5, product_string_ds5[0]);
+    extern u8 ds5_usb_gip_mode;
+
+    if (ds5_usb_gip_mode) {
+        memcpy(ptr, product_string_gip, product_string_gip[0]);
+    } else {
+        memcpy(ptr, product_string_ds5, product_string_ds5[0]);
+    }
 }
 
 const u8 *usb_get_config_desc(void)
