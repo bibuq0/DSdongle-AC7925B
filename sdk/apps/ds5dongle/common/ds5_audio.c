@@ -370,11 +370,11 @@ void ds5_audio_init(void)
     /* 参数与 BL616 参考实现保持一致（128k VBR / complexity 0 / 关闭预测 /
      * 带宽上限 24kHz），否则码流占用和手柄侧解码负载都和参考不同。 */
     opus_encoder_ctl(opus_enc,OPUS_SET_EXPERT_FRAME_DURATION(OPUS_FRAMESIZE_10_MS));
-    opus_encoder_ctl(opus_enc,OPUS_SET_BITRATE(128000));
+    opus_encoder_ctl(opus_enc,OPUS_SET_BITRATE(OPUS_AUTO));                        /* 码率交给编码器取最高（0x39 槽位 200B/10ms 上限 160kbps） */
     opus_encoder_ctl(opus_enc,OPUS_SET_VBR(1));
     opus_encoder_ctl(opus_enc,OPUS_SET_COMPLEXITY(0));
     opus_encoder_ctl(opus_enc,OPUS_SET_PREDICTION_DISABLED(1));
-    opus_encoder_ctl(opus_enc,OPUS_SET_MAX_BANDWIDTH(OPUS_BANDWIDTH_SUPERWIDEBAND));
+    opus_encoder_ctl(opus_enc,OPUS_SET_MAX_BANDWIDTH(OPUS_BANDWIDTH_FULLBAND)); /* 全带宽，不做 24kHz 限制 */
 
     bool queue_created = queue_init(&spk_pcm_queue, sizeof(pcm_element), SPEAKER_PCM_QUEUE_DEPTH);
     if (!queue_created)
