@@ -400,7 +400,7 @@ void ds5_audio_init(void)
     opus_encoder_ctl(opus_enc,OPUS_SET_EXPERT_FRAME_DURATION(OPUS_FRAMESIZE_10_MS));
     opus_encoder_ctl(opus_enc,OPUS_SET_BITRATE(160000));                          /* 160kbps CBR，正好填满 0x39 的 200B/10ms 槽位 */
     opus_encoder_ctl(opus_enc,OPUS_SET_VBR(0));                             /* CBR */
-    opus_encoder_ctl(opus_enc,OPUS_SET_COMPLEXITY(5));  /* 5：默认档；实测编码耗时后再决定是否提高 */
+    opus_encoder_ctl(opus_enc,OPUS_SET_COMPLEXITY(0));  /* BL616 原值：实测 complexity 5 要 5.6~6ms/10ms 帧，会掉帧 */
     opus_encoder_ctl(opus_enc,OPUS_SET_PREDICTION_DISABLED(1));
     opus_encoder_ctl(opus_enc,OPUS_SET_MAX_BANDWIDTH(OPUS_BANDWIDTH_FULLBAND)); /* 全带宽，不做 24kHz 限制 */
 
