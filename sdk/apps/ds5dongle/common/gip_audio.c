@@ -111,7 +111,7 @@ static u8  s_mic_qlen[GIP_MIC_Q_DEPTH];
 static volatile u8 s_mic_q_head, s_mic_q_tail;
 static s16 s_mic_pcm[480];
 
-void gip_mic_feed(const u8 *data, u16 len)
+void gip_mic_feed(const u8 *data, u16 len) SEC(.cache_code)
 {
     u8 next;
 
@@ -134,7 +134,7 @@ void gip_mic_feed(const u8 *data, u16 len)
  *（新建任务的栈申请在本 SDK 里会失败，因此复用已有任务）。 */
 void gip_audio_prime(void);
 
-void gip_mic_decode(void)
+void gip_mic_decode(void) SEC(.cache_code)
 {
     int n, err = 0;
     u8 head = s_mic_q_head;

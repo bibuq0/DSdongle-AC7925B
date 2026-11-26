@@ -1,3 +1,4 @@
+#include "system/includes.h"
 //
 // 由 awalol 创建于 2026/9/29。
 //
@@ -27,7 +28,7 @@ extern u8 ds5_usb_gip_mode;
 
 /* 通知手柄开启/关闭麦克风流：DS5 0x32 扩展输出，pkt[4]=0x03/0x02。
  * 移植自 BL616 audio.c send_mic_status()，CRC 由 bt_hid_interrupt_send 统一填。 */
-void ds5_bt_mic_status(int enable)
+void ds5_bt_mic_status(int enable) SEC(.cache_code)
 {
     u8 pkt[142];
     static u8 mic_seq;
@@ -43,7 +44,7 @@ void ds5_bt_mic_status(int enable)
     log_info("DS5 mic status -> %d", enable);
 }
 
-void ds5_hid_input_report(const u8* packet, u16 size)
+void ds5_hid_input_report(const u8* packet, u16 size) SEC(.cache_code)
 {
     /* 本工程的 BT 层送上来的是带 0xA1 HID 头的完整报告：
      *   packet[0] = 0xA1（HIDP DATA input）

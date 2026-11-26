@@ -47,3 +47,14 @@ add_custom_target(install-sdk
   DEPENDS opus
   COMMENT "Installing libopus.a into the AC792 SDK"
   VERBATIM)
+
+# --- 非 LTO 构建支持：个别文件在 pi32v2 后端会触发寄存器溢出（code=70），
+#     单独降优化等级即可绕开；不影响其它文件的 -O2。---
+option(OPUS_NOLTO_SAFE_CODEC "Compile known-problematic sources at -O1 (non-LTO builds)" OFF)
+if (OPUS_NOLTO_SAFE_CODEC)
+  set_source_files_properties(
+    "/src/opus_multistream_encoder.c"
+    "/src/opus_multistream.c"
+    "/src/opus_projection_encoder.c"
+    PROPERTIES COMPILE_OPTIONS "-mllvm;-enable-emergency-spill-slot")
+endif ()
