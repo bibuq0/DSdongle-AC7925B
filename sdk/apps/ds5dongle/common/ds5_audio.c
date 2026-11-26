@@ -309,7 +309,26 @@ static void ds5_audio_opus_task(void* priv)
 
         u8 opus_data[SPEAKER_OPUS_SIZE];
         memset(opus_data, 0, sizeof(opus_data));
+        u32 enc_t0 = sys_timer_get_ms();
         int encoded_len = opus_encode(opus_enc,element.data,480,opus_data,SPEAKER_OPUS_SIZE);
+        {
+            /* 编码耗时统计：每秒一条，用来决定 complexity 还能不能往上提 */
+            static u32 enc_n, enc_sum_ms, enc_max_ms;
+            u32 dt = sys_timer_get_ms() - enc_t0;
+            enc_n++;
+            enc_sum_ms += dt;
+            if (dt > enc_max_ms) {
+                enc_max_ms = dt;
+            }
+            if (enc_n >= 100) {
+                log_info("enc avg=%uus max=%ums n=%u",
+                         (unsigned)(enc_sum_ms * 1000 / enc_n),
+                         (unsigned)enc_max_ms, (unsigned)enc_n);
+                enc_n = 0;
+                enc_sum_ms = 0;
+                enc_max_ms = 0;
+            }
+        }
         if (encoded_len <= 0 || encoded_len > SPEAKER_OPUS_SIZE)
         {
             log_error("opus encode failed: %d", encoded_len);
@@ -381,7 +400,7 @@ void ds5_audio_init(void)
     opus_encoder_ctl(opus_enc,OPUS_SET_EXPERT_FRAME_DURATION(OPUS_FRAMESIZE_10_MS));
     opus_encoder_ctl(opus_enc,OPUS_SET_BITRATE(160000));                          /* 160kbps CBR，正好填满 0x39 的 200B/10ms 槽位 */
     opus_encoder_ctl(opus_enc,OPUS_SET_VBR(0));                             /* CBR */
-    opus_encoder_ctl(opus_enc,OPUS_SET_COMPLEXITY(0));
+    opus_encoder_ctl(opus_enc,OPUS_SET_COMPLEXITY(5));  /* 5：默认档；实测编码耗时后再决定是否提高 */
     opus_encoder_ctl(opus_enc,OPUS_SET_PREDICTION_DISABLED(1));
     opus_encoder_ctl(opus_enc,OPUS_SET_MAX_BANDWIDTH(OPUS_BANDWIDTH_FULLBAND)); /* 全带宽，不做 24kHz 限制 */
 
