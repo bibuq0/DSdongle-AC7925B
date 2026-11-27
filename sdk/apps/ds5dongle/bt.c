@@ -50,6 +50,31 @@ static u16 hid_control_cid;
 static u16 hid_interrupt_cid;
 static bool hid_control_pending;    // Control 通道创建请求已提交，等待结果，防止 CID 未返回时重复创建
 static bool hid_interrupt_pending;  // Interrupt 通道创建请求已提交，等待结果，防止 CID 未返回时重复创建
+
+/* ---- 链路自愈看门狗（对标 BL616 的 AUDIO_SEND_FAIL_MAX 思路）----
+ * bt_hid_interrupt_send() 返回 void，无法得知发送失败；连接正常时 DS5 会持续
+ * 上报输入，因此用"输入静默"作为链路死亡的等价判据：超过阈值无输入即主动断开，
+ * 交给既有的重连流程恢复。 */
+#define BT_INPUT_SILENCE_MS   3000
+static volatile u32 s_last_input_ms;
+static u8 s_link_watch_armed;
+static void *s_link_watch_timer;
+
+static void bt_link_watchdog(void *priv)
+{
+    (void)priv;
+    if (!hid_interrupt_cid || !s_link_watch_armed) {
+        return;
+    }
+    u32 now = sys_timer_get_ms();
+    if ((u32)(now - s_last_input_ms) > BT_INPUT_SILENCE_MS) {
+        log_error("BT link watchdog: %u ms without input, forcing disconnect",
+                  (unsigned)(now - s_last_input_ms));
+        s_link_watch_armed = 0;
+        bt_cmd_prepare(USER_CTRL_DISCONNECTION_HCI,
+                       sizeof(current_device_addr), current_device_addr);
+    }
+}
 static queue_t interrupt_queue;
 static queue_t control_queue;
 
@@ -321,6 +346,8 @@ static void l2cap_packet_handler(u8 packet_type, u16 channel,
     }
     if (packet_type == L2CAP_DATA_PACKET) {
         if (channel == hid_interrupt_cid) {
+            s_last_input_ms = sys_timer_get_ms();
+            s_link_watch_armed = 1;
             ds5_hid_input_report(packet, size);
         } else if (channel == hid_control_cid) {
             ds5_hid_control_data(packet, size);
@@ -471,6 +498,10 @@ void switch_ext_rf(int use_external) {
 static int bt_init(void) {
     queue_init(&interrupt_queue, sizeof(interrupt_element),10);
     queue_init(&control_queue, sizeof(control_element),10);
+
+    if (!s_link_watch_timer) {
+        s_link_watch_timer = sys_timer_add(NULL, bt_link_watchdog, 1000);
+    }
 
     // bt_max_pwr_set(10, 5, 8, 10);
     bt_max_pwr_set(10, 10, 10, 10);
