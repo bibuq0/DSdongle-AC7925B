@@ -314,7 +314,7 @@ int usb_audio_event_handler(void *evt)
             int l = (int)((u32)value & 0xffff);
             int r = (int)(((u32)value >> 16) & 0xffff);
             log_debug("USB_AUDIO_SET_PLAY%d_VOL : %d %d", usb_id, l, r);
-            ds5_state_set_vol_from_uac((s16)l);   /* UAC 1/256dB -> 0-100 */
+            ds5_state_set_vol_from_uac(l);   /* 主机音量：自适应 百分比 / 1-256dB */
             break;
     default:
         log_info("%s> %d", __func__, event->event);

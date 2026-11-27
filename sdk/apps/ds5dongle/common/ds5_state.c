@@ -39,20 +39,31 @@ void ds5_state_set_vol(const u8 spk, const u8 mic) {
     }
 }
 
-/* UAC1 音量值是 16 位有符号、单位 1/256 dB：
- *   0      = 0 dB（最大）
- *   负数   = 衰减（-64 dB 视为静音）
- * 之前把原始值直接塞进 0-100 的字段，导致刷机后音量随机（常常是最大）。*/
-void ds5_state_set_vol_from_uac(s16 db256)
+/* 主机（UAC1）送来的音量值有两种常见格式，这里自适应：
+ *   a) 0..100 百分比；
+ *   b) 16 位有符号、单位 1/256 dB（0 = 0 dB 最大，负值衰减，-64 dB 视为静音）。
+ * 之前只按 (b) 处理，若实际是 (a)，任何 0..255 的值都会被算成 100%，
+ * 表现为“电脑调不了音量 / 刷机后一直最大声”。*/
+void ds5_state_set_vol_from_uac(int raw)
 {
-    int db = (int)db256 / 256;
     int pct;
-    if (db >= 0) {
-        pct = 100;
-    } else if (db <= -64) {
-        pct = 0;
+
+    if (raw >= 0 && raw <= 100) {
+        pct = raw;                                  /* (a) 百分比 */
     } else {
-        pct = 100 + (db * 100) / 64;
+        int db = ((s16)raw) / 256;                  /* (b) 1/256 dB */
+        if (db >= 0) {
+            pct = 100;
+        } else if (db <= -64) {
+            pct = 0;
+        } else {
+            pct = 100 + (db * 100) / 64;
+        }
+    }
+    if (pct < 0) {
+        pct = 0;
+    } else if (pct > 100) {
+        pct = 100;
     }
     spk_vol = (u8)pct;
 }
