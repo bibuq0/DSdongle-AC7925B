@@ -443,10 +443,17 @@ static void ds5_audio_opus_task(void* priv)
             log_error("opus encode failed: %d", encoded_len);
             continue;
         }
-        /* VBR 输出长度可变，0x39 的 Opus 槽位固定 200 字节 -> 尾部补零（同 BL616） */
+        /* 对齐 BL616：VBR 短帧必须用 opus_packet_pad() 补成合法 Opus 包，
+         * 不能用裸零补尾——解码器会把零当成包头数据，把音频变成噪声
+         * （BL616 源码注释：A zero tail ... turns the audio into noise）。*/
         if (encoded_len < SPEAKER_OPUS_SIZE)
         {
-            memset(opus_data + encoded_len, 0, SPEAKER_OPUS_SIZE - encoded_len);
+            int pad_rc = opus_packet_pad(opus_data, encoded_len, SPEAKER_OPUS_SIZE);
+            if (pad_rc != OPUS_OK)
+            {
+                log_error("opus_packet_pad failed: %d (len=%d)", pad_rc, encoded_len);
+                memset(opus_data + encoded_len, 0, SPEAKER_OPUS_SIZE - encoded_len);
+            }
         }
         if (PACKET_MODE == 1)
         {
