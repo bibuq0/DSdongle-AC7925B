@@ -180,7 +180,7 @@ static int encoder_open(int channels)
     opus_encoder_ctl(enc, OPUS_SET_VBR(1));
     opus_encoder_ctl(enc, OPUS_SET_COMPLEXITY(3));
     opus_encoder_ctl(enc, OPUS_SET_PREDICTION_DISABLED(1));
-    opus_encoder_ctl(enc, OPUS_SET_MAX_BANDWIDTH(OPUS_BANDWIDTH_FULLBAND));
+    opus_encoder_ctl(enc, OPUS_SET_MAX_BANDWIDTH(OPUS_BANDWIDTH_SUPERWIDEBAND));  /* 对齐 BL616：12kHz 截止 */
     opus_enc = enc;
     enc_channels = channels;
     return 0;
