@@ -160,11 +160,15 @@ void ds5_hid_control_data(const u8* packet, u16 size)
 static SetStateData init_state = {
     .AllowAudioControl = 1,
     .AllowLedColor = 1,
-    /* 对齐 BL616：primer 只带 AudioControl/LED 标志，不覆写任何音量。
-     * 音量由手柄自身记忆值 + 主机后续的输出报文决定。*/
-    .AllowHeadphoneVolume = 0,
-    .AllowSpeakerVolume = 0,
-    .AllowMicVolume = 0,
+    /* 对齐 BL616 的 state_mgr_apply_config()：连接时把配置默认音量下发一次。
+     * 不能省：手柄可能记着旧固件写入的 0，导致"开流无声、动一下滑块才有"。
+     * 主机初始的输出帧由 stealth 逻辑吞掉，不会覆盖这里的 100。*/
+    .AllowHeadphoneVolume = 1,
+    .AllowSpeakerVolume = 1,
+    .AllowMicVolume = 0,          /* 麦克风增益仍交还手柄 */
+    .VolumeHeadphones = DS5_DEFAULT_SPK_VOL,
+    .VolumeSpeaker = DS5_DEFAULT_SPK_VOL,
+    .VolumeMic = 48,
     .MicSelect = 0,
     .NoiseCancelEnable = 1,
     .AllowLightBrightnessChange = 1,
