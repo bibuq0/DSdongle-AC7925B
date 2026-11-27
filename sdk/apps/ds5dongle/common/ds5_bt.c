@@ -159,6 +159,10 @@ void ds5_hid_control_data(const u8* packet, u16 size)
 
 static SetStateData init_state = {
     .AllowAudioControl = 1,
+    /* 显式授权 AudioControl2 并把扬声器补偿增益写 0：
+     * 该字段在 BL616 里默认 0(auto)，我们早期固件写过 1，手柄会一直记着。*/
+    .AllowAudioControl2 = 1,
+    .SpeakerCompPreGain = 0,
     .AllowLedColor = 1,
     /* 对齐 BL616 的 state_mgr_apply_config()：连接时把配置默认音量下发一次。
      * 不能省：手柄可能记着旧固件写入的 0，导致"开流无声、动一下滑块才有"。
