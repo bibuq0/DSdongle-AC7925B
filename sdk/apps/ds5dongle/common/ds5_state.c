@@ -45,28 +45,35 @@ void ds5_state_set_vol(const u8 spk, const u8 mic) {
  * 表现为“电脑调不了音量 / 刷机后一直最大声”。*/
 void ds5_state_set_vol_from_uac(int raw)
 {
-    int pct;
+    int vol;
 
     if (raw >= 0 && raw <= 100) {
-        pct = raw;                                  /* (a) 百分比 */
+        vol = raw;                                  /* 已是百分比 */
     } else {
-        int db = ((s16)raw) / 256;                  /* (b) 1/256 dB */
-        if (db >= 0) {
-            pct = 100;
-        } else if (db <= -64) {
-            pct = 0;
-        } else {
-            pct = 100 + (db * 100) / 64;
-        }
+        int db = ((s16)raw) / 256;                  /* 1/256 dB */
+        vol = db + 100;                             /* 对齐 BL616：-100dB→0，0dB→100 */
     }
-    if (pct < 0) {
-        pct = 0;
-    } else if (pct > 100) {
-        pct = 100;
+    if (vol < 0) {
+        vol = 0;
+    } else if (vol > 127) {
+        vol = 127;                                  /* DS 实际只用 0x3d-0x64，上限按 BL616 放 127 */
     }
-    spk_vol = (u8)pct;
+    spk_vol = (u8)vol;
 
-    /* 音量变化才下发一次 0x31（替代原先“每个音频包补发”的做法） */
+    {
+        u8 buf[63];
+        ds5_state_copy_volume_state(buf, sizeof(buf));
+        ds5_report_send_state_raw(buf, sizeof(buf));
+    }
+}
+
+/* 主机静音：给手柄下发 MuteControl（AllowAudioMute + SpeakerMute/HeadphoneMute）*/
+void ds5_state_set_mute(u8 muted)
+{
+    state.AllowAudioMute = 1;
+    state.SpeakerMute = muted ? 1 : 0;
+    state.HeadphoneMute = muted ? 1 : 0;
+
     {
         u8 buf[63];
         ds5_state_copy_volume_state(buf, sizeof(buf));

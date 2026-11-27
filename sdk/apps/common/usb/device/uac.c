@@ -484,6 +484,9 @@ u32 uac_get_mic_sameplerate(void *priv)
     return mic_samplingfrequency;
 }
 
+/* 应用可覆盖的弱钩子：主机静音变化时通知上层（DS5 需要下发 MuteControl）*/
+__attribute__((weak)) void uac_mute_event_cb(u8 usb_id, u8 mute) { (void)usb_id; (void)mute; }
+
 static u32 uac_vol_handler(struct usb_device_t *usb_device, struct usb_ctrlrequest *setup)
 {
     const usb_dev usb_id = usb_device2id(usb_device);
@@ -507,6 +510,7 @@ static u32 uac_vol_handler(struct usb_device_t *usb_device, struct usb_ctrlreque
                                 vol_convert(uac_info[usb_id]->spk_right_vol));
                 uac_info[usb_id]->spk_mute = 0;
             }
+            uac_mute_event_cb(usb_id, mute);   /* 通知应用：手柄也需要静音/取消静音 */
         } else if (HIBYTE(setup->wIndex) == MIC_FEATURE_UNIT_ID) {
             memcpy((u8 *)&mute, read_ep, 1);
             if (mute) {

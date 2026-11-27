@@ -17,4 +17,6 @@ void ds5_state_set_vol_from_uac(int raw);   /* 主机音量：自适应 百分�
 #define DS5_DEFAULT_SPK_VOL 100
 #endif
 
+void ds5_state_set_mute(u8 muted);   /* 主机静音 -> 手柄 MuteControl */
+
 #endif //SDK_DS5_STATE_H
