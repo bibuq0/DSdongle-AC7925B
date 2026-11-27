@@ -15,12 +15,17 @@
 #define DS5_DEFAULT_SPK_VOL 60   /* 0-100；100 会把扬声器推到最大，刷机后表现为"极响" */
 #endif
 static u8 spk_vol = DS5_DEFAULT_SPK_VOL; // 0-100
-static u8 mic_vol = 48;  // 0-48
+static u8 mic_vol = 48;  // 0-48（仅记录；默认不覆写手柄麦克风增益）
 
+/* BL616 的做法：flags0 只置 AllowAudioControl(0x80)，flags1 只置 AllowLedColor(0x04)，
+ * 音量字段一律不动（尤其不设 AllowMicVolume）。
+ * 我们之前把 AllowMicVolume 打开并把 mic_vol 设成 48（0-48 的最大值），
+ * 等于持续把手柄麦克风增益拉到最大 -> 灵敏度过高、噪声被放大、手柄自带降噪形同失效。
+ * 这里改为：只保留扬声器音量（主机滑块可调），麦克风增益交还手柄自己处理。*/
 static SetStateData state = {
     .AllowHeadphoneVolume = true,
     .AllowSpeakerVolume = true,
-    .AllowMicVolume = true,
+    .AllowMicVolume = false,
     .SpeakerCompPreGain = 1
 };
 
