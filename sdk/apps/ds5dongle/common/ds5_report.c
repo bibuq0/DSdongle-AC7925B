@@ -17,6 +17,12 @@
 #include "ds5_state.h"
 #include "crc.h"
 
+/* 0x91 音频头里的“音频缓冲长度”字段：影响手柄侧抖动缓冲深度。
+ * 偏小会更容易出现空档（可闻的停顿/爆音），可在 40..128 之间调。*/
+#ifndef DS5_AUDIO_BUF_LEN
+#define DS5_AUDIO_BUF_LEN   56
+#endif
+
 struct report
 {
     u8 id;
@@ -155,7 +161,7 @@ void ds5_report_send_haptics(const s8* haptics)
     pkt[2] = 0x11 | 0 << 6 | 1 << 7;
     pkt[3] = 6;
     pkt[4] = false ? 0b01111111 : 0b01111110;
-    const u8 buf_len = 48;
+    const u8 buf_len = DS5_AUDIO_BUF_LEN;
     pkt[5] = buf_len; // VolumeHeadphones - guess but no work
     pkt[6] = buf_len; // VolumeMic - guess but no work
     pkt[7] = buf_len; // VolumeSpeaker - guess but no work
@@ -178,7 +184,7 @@ void ds5_report_send_speaker_haptics(const u8* speaker,const s8* haptics)
     pkt[i++] = 0x11 | 0 << 6 | 1 << 7;
     pkt[i++] = 6;
     pkt[i++] = false ? 0b01111111 : 0b01111110;
-    const u8 buf_len = 48;
+    const u8 buf_len = DS5_AUDIO_BUF_LEN;
     pkt[i++] = buf_len; // VolumeHeadphones - guess but no work
     pkt[i++] = buf_len; // VolumeMic - guess but no work
     pkt[i++] = buf_len; // VolumeSpeaker - guess but no work
@@ -210,7 +216,7 @@ void ds5_report_send_state_speaker_haptics(const u8* speaker,const s8* haptics) 
     pkt[i++] = 0x11 | 0 << 6 | 1 << 7;
     pkt[i++] = 6;
     pkt[i++] = false ? 0b01111111 : 0b01111110;
-    const u8 buf_len = 40;
+    const u8 buf_len = DS5_AUDIO_BUF_LEN;
     pkt[i++] = buf_len; // VolumeHeadphones - guess but no work
     pkt[i++] = buf_len; // VolumeMic - guess but no work
     pkt[i++] = buf_len; // VolumeSpeaker - guess but no work
@@ -250,7 +256,7 @@ void ds5_report_send_double_speaker_haptics(const u8* speaker, const u8* speaker
     pkt[i++] = 0x91;            /* tag: audio control header */
     pkt[i++] = 6;
     pkt[i++] = 0x7E;            /* mic disabled */
-    const u8 buf_len = 56;      /* BL616 默认 audio_buffer_length */
+    const u8 buf_len = DS5_AUDIO_BUF_LEN;   /* BL616 默认 56，可调 */
     pkt[i++] = buf_len;
     pkt[i++] = buf_len;
     pkt[i++] = buf_len;
