@@ -13,4 +13,6 @@ void ds5_usb_interrupt(u8 *buf, u32 len);
 
 void ds5_usb_input_dirty(void);   /* 收到新输入时调用：置“有新数据”标志 */
 
+void ds5_usb_stealth_reset(void);   /* USB 枚举后重新开始“吞初始帧”*/
+
 #endif //SDK_DS5_USB_H

@@ -71,8 +71,26 @@ void ds5_usb_set_report(u8* buf, u32 len)
 {
 }
 
+/* 对齐 BL616 的 stealth primer：USB 枚举后先丢���主机的前 N 个初始输出帧，
+ * 避免 Windows/Steam 的初始 LED/音量覆盖我们连接时下发的 primer。*/
+#define DS5_STEALTH_FRAMES  5
+static u8 s_stealth_left;
+
+void ds5_usb_stealth_reset(void)
+{
+    s_stealth_left = DS5_STEALTH_FRAMES;
+}
+
 void ds5_usb_interrupt(u8* buf, u32 len)
 {
+    if (s_stealth_left) {
+        s_stealth_left--;
+        if (s_stealth_left == 0) {
+            log_info("stealth: forwarding host output now");
+        }
+        return;
+    }
+
     switch (buf[0])
     {
     case 0x02:

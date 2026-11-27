@@ -23,6 +23,8 @@
 #define DS5_MIC_OPUS_SIZE   71
 #include "gip_audio.h"
 #include "crc.h"
+
+static void usb_deferred_disc_cancel(void);   /* 前向声明：连接时取消延迟断开 */
 #include "ds5_usb.h"
 #include "ds5_audio.h"
 
@@ -158,14 +160,11 @@ void ds5_hid_control_data(const u8* packet, u16 size)
 static SetStateData init_state = {
     .AllowAudioControl = 1,
     .AllowLedColor = 1,
-    /* 连接时必须下发一个合理音量：此前这些字段为 0，手柄把扬声器当成 0%,
-     * 于是每次刷完固件音量都"非常小"。*/
-    .AllowHeadphoneVolume = 1,
-    .AllowSpeakerVolume = 1,
-    .AllowMicVolume = 0,          /* 麦克风增益仍交给手柄自身（见 ds5_state.c）*/
-    .VolumeHeadphones = DS5_DEFAULT_SPK_VOL,
-    .VolumeSpeaker = DS5_DEFAULT_SPK_VOL,
-    .VolumeMic = 48,
+    /* 对齐 BL616：primer 只带 AudioControl/LED 标志，不覆写任何音量。
+     * 音量由手柄自身记忆值 + 主机后续的输出报文决定。*/
+    .AllowHeadphoneVolume = 0,
+    .AllowSpeakerVolume = 0,
+    .AllowMicVolume = 0,
     .MicSelect = 0,
     .NoiseCancelEnable = 1,
     .AllowLightBrightnessChange = 1,
@@ -180,6 +179,7 @@ static SetStateData init_state = {
 
 void ds5_on_connected(void)
 {
+    usb_deferred_disc_cancel();
     bt_hid_control_get(0x05);
     bt_hid_control_get(0x09);
     bt_hid_control_get(0x20);
@@ -187,7 +187,32 @@ void ds5_on_connected(void)
     ds5_report_send_state(&init_state);
 }
 
+/* 对齐 BL616：手柄断开后不立刻撤 USB，延迟 10s；
+ * 期间若重新连上则取消（避免 Windows 反复重新枚举）。*/
+#define USB_DEFERRED_DISC_MS  10000
+static u16 s_disc_timer_id;
+
+static void usb_deferred_disc_cb(void *priv)
+{
+    (void)priv;
+    s_disc_timer_id = 0;
+    log_info("USB deferred disconnect (no reconnect in 10s)");
+    usb_pause(1);
+}
+
 void ds5_on_disconnected(void)
 {
-    usb_pause(1);
+    if (s_disc_timer_id) {
+        return;
+    }
+    s_disc_timer_id = sys_timer_add(NULL, usb_deferred_disc_cb, USB_DEFERRED_DISC_MS);
+}
+
+/* 重连时取消延迟断开（由 ds5_on_connected 调用）*/
+static void usb_deferred_disc_cancel(void)
+{
+    if (s_disc_timer_id) {
+        sys_timer_del(s_disc_timer_id);
+        s_disc_timer_id = 0;
+    }
 }
