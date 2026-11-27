@@ -25,7 +25,8 @@ static SetStateData state = {
     .AllowHeadphoneVolume = true,
     .AllowSpeakerVolume = true,
     .AllowMicVolume = false,
-    .SpeakerCompPreGain = 1
+    /* 0 = auto，不额外提升（对齐 BL616 的 speaker_gain=0）*/
+    .SpeakerCompPreGain = 0
 };
 
 // spk: 0-100, mic:0-48, ignore: 255
