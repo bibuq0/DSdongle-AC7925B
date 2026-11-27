@@ -15,6 +15,7 @@
 #include "ibtstack.h"
 #include "timer.h"
 #include "ds5_report.h"
+#include "ds5_state.h"
 #include "usb/device/usb_stack.h"
 
 
@@ -157,6 +158,14 @@ void ds5_hid_control_data(const u8* packet, u16 size)
 static SetStateData init_state = {
     .AllowAudioControl = 1,
     .AllowLedColor = 1,
+    /* 连接时必须下发一个合理音量：此前这些字段为 0，手柄把扬声器当成 0%,
+     * 于是每次刷完固件音量都"非常小"。*/
+    .AllowHeadphoneVolume = 1,
+    .AllowSpeakerVolume = 1,
+    .AllowMicVolume = 0,          /* 麦克风增益仍交给手柄自身（见 ds5_state.c）*/
+    .VolumeHeadphones = DS5_DEFAULT_SPK_VOL,
+    .VolumeSpeaker = DS5_DEFAULT_SPK_VOL,
+    .VolumeMic = 48,
     .MicSelect = 0,
     .NoiseCancelEnable = 1,
     .AllowLightBrightnessChange = 1,

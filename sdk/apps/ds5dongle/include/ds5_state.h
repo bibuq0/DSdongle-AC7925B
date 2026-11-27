@@ -11,4 +11,10 @@ void ds5_state_copy_volume_state(u8* buf,u8 len);
 
 void ds5_state_set_vol_from_uac(int raw);   /* 主机音量：自适应 百分比 / 1-256dB */
 
+/* 默认扬声器音量 0-100：连接时下发给手柄。
+ * 100 = 手柄最大（曾出现"刷机后极响"），60 偏小，取 80 折中，可自由调整。*/
+#ifndef DS5_DEFAULT_SPK_VOL
+#define DS5_DEFAULT_SPK_VOL 80
+#endif
+
 #endif //SDK_DS5_STATE_H

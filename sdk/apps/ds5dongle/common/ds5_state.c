@@ -11,9 +11,6 @@
 #include "ds5_report.h"
 #include "ds5_state.h"
 
-#ifndef DS5_DEFAULT_SPK_VOL
-#define DS5_DEFAULT_SPK_VOL 60   /* 0-100；100 会把扬声器推到最大，刷机后表现为"极响" */
-#endif
 void ds5_state_copy_volume_state(u8* buf,u8 len);
 
 static u8 spk_vol = DS5_DEFAULT_SPK_VOL; // 0-100
