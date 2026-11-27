@@ -105,7 +105,6 @@ static s16 spk_acc_in[SPK_IN_FRAMES * 2];
 static s16 spk_resamp_out[SPK_OUT_FRAMES * 2];
 static u32 spk_acc_pos;      /* 已累加帧数 */
 
-static void resample_512_480(const s16 *in, s16 *out) __attribute__((unused));
 static void resample_512_480(const s16 *in, s16 *out)
 {
     for (int i = 0; i < SPK_OUT_FRAMES; i++) {
@@ -132,7 +131,6 @@ static void resample_512_480(const s16 *in, s16 *out)
 }
 
 /* 单声道版 512->480（编码器 1ch 时使用） */
-static void resample_512_480_mono(const s16 *in, s16 *out) __attribute__((unused));
 static void resample_512_480_mono(const s16 *in, s16 *out)
 {
     for (int i = 0; i < SPK_OUT_FRAMES; i++) {

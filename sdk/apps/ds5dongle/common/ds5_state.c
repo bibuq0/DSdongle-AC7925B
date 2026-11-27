@@ -36,20 +36,10 @@ static SetStateData state = {
     .SpeakerCompPreGain = 0
 };
 
-// spk: 0-100, mic:0-48, ignore: 255
-void ds5_state_set_vol(const u8 spk, const u8 mic) {
-    if (spk != 255) {
-        spk_vol = spk;
-    }
-    if (mic != 255) {
-        mic_vol = mic;
-    }
-}
-
-/* 主机（UAC1）送来的音量值有两种常见格式，这里自适应：
+/* 主机（UAC1）音量自适应两种格式：
  *   a) 0..100 百分比；
- *   b) 16 位有符号、单位 1/256 dB（0 = 0 dB 最大，负值衰减，-64 dB 视为静音）。
- * 之前只按 (b) 处理，若实际是 (a)，任何 0..255 的值都会被算成 100%，
+ *   b) 16 位有符号、单位 1/256 dB（0 dB 最大，负值衰减）。
+ * 之前只按 (b) 处理，若实际是 (a)，任何 0..255 都会被算成 100%，
  * 表现为“电脑调不了音量 / 刷机后一直最大声”。*/
 void ds5_state_set_vol_from_uac(int raw)
 {
@@ -90,14 +80,6 @@ void ds5_state_set_mute(u8 muted)
     }
 }
 
-void ds5_state_get_vol(u8 *spk, u8 *mic) {
-    if (spk) {
-        *spk = spk_vol;
-    }
-    if (mic) {
-        *mic = mic_vol;
-    }
-}
 
 void ds5_state_copy_volume_state(u8* buf,u8 len) {
     state.VolumeSpeaker = state.VolumeHeadphones = spk_vol;
