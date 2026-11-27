@@ -293,6 +293,14 @@ int usb_audio_event_handler(void *evt)
         log_info("USB_AUDIO_PLAY_OPEN");
         set_uac_speaker_rx_handler(usb_id, NULL, uac_speaker_rx_handler);
         ds5_audio_play_open();     /* 复位 Opus 编码器与累加器 */
+        /* 手柄可能记着旧固件留下的 0 音量，primer 现在不带音量，
+         * 于是"开流无声、动一下滑块才有声"。这里读主机当前音量并下发一次：
+         * 既尊重主机设置，也保证一开流就有声。*/
+        {
+            u16 lv = 0, rv = 0;
+            uac_get_cur_vol(usb_id, &lv, &rv);
+            ds5_state_set_vol_from_uac((int)lv);
+        }
         break;
     case USB_AUDIO_PLAY_CLOSE:
         log_info("USB_AUDIO_PLAY_CLOSE");
