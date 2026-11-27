@@ -25,7 +25,7 @@ extern void ds5_bt_mic_status(int enable);
 
 #define GIP_ISO_STEREO_PCM  192
 #define GIP_ISO_CAP_SAMPLES 24
-#define GIP_MIC_RING        4800    /* 100ms @ 48kHz 单声道 */
+#define GIP_MIC_RING        1920    /* 40ms @ 48kHz 单声道（4 帧 Opus，与 BL616 一致）*/
 
 static s16 s_mic_ring[GIP_MIC_RING];
 static volatile u32 s_mic_wr;
