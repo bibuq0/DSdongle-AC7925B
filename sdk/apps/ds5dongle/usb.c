@@ -13,6 +13,7 @@
 #define LOG_DEBUG_DISABLE
 #include "debug.h"
 #include "ds5_audio.h"
+#include "ds5_bt.h"
 #include "usb/device/uac_audio.h"
 #include "app_core.h"
 #include "device_event.h"
@@ -292,6 +293,7 @@ int usb_audio_event_handler(void *evt)
         log_info("USB_AUDIO_PLAY_OPEN");
         set_uac_speaker_rx_handler(usb_id, NULL, uac_speaker_rx_handler);
         ds5_audio_play_open();     /* 复位 Opus 编码器与累加器 */
+        ds5_bt_resend_state();     /* 再下发一次状态：确保默认音量被采纳 */
         break;
     case USB_AUDIO_PLAY_CLOSE:
         log_info("USB_AUDIO_PLAY_CLOSE");
