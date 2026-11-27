@@ -268,7 +268,16 @@ static int speaker_src_output(void* priv, void* data, int len)
             }
             queue_push(&spk_pcm_queue, &element);
             st_elements++;
-            os_sem_post(&opus_sem);
+            /* 对齐 BL616：1024 帧（=2 个 480 帧 Opus 帧）作为一个发送周期，
+             * 每个周期只 post 一次信号量。BL616 注释指出：每 512 帧就 post 一次
+             * 会造成"背靠背信号量突发"，在 Linux 上表现为卡顿/爆音。*/
+            {
+                static u8 elem_parity;
+                elem_parity ^= 1;
+                if (elem_parity == 0) {
+                    os_sem_post(&opus_sem);
+                }
+            }
         }
     }
 
