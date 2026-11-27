@@ -24,12 +24,6 @@
 #include "gip_audio.h"
 #include "crc.h"
 
-/* 实验开关：强制认为未插耳麦（始终 0xD3 + 1ch），
- * 用于验证 0xD6 耳机通路是否导致音量偏大。验证完改回 0。*/
-#ifndef DS5_FORCE_SPEAKER_TAG
-#define DS5_FORCE_SPEAKER_TAG 0
-#endif
-
 static void usb_deferred_disc_cancel(void);   /* 前向声明：连接时取消延迟断开 */
 #include "ds5_usb.h"
 #include "ds5_audio.h"
@@ -129,15 +123,13 @@ void ds5_hid_input_report(const u8* packet, u16 size)
     /* 耳麦插拔：payload[53] bit0（同 BL616 的 DS5_HEADSET_BYTE）*/
     if (size >= 57) {
         u8 plugged = packet[3 + 53] & 1;
+        /* 耳麦插拔只在变化时打印一次，避免刷串口影响音频 */
         static u8 last_plugged = 0xFF;
         if (plugged != last_plugged) {
             last_plugged = plugged;
             log_info("headset bit = %u (byte53=0x%02X)", (unsigned)plugged,
                      (unsigned)packet[3 + 53]);
         }
-#if DS5_FORCE_SPEAKER_TAG
-        plugged = 0;   /* 实验：强制扬声器标签 0xD3/1ch */
-#endif
         ds5_report_set_headset(plugged);
         ds5_audio_set_headset(plugged);   /* 编码器 1ch/2ch 跟随耳麦 */
     }

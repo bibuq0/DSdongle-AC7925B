@@ -335,10 +335,3 @@ int usb_audio_event_handler(void *evt)
     return FALSE;
 }
 
-/* 调试用：开机就启动 USB（不做模式切换），保证主机侧随时可发命令 */
-void ds5_usb_autostart(void)
-{
-    log_info("USB autostart");
-    usb_start(1, 0);
-}
-

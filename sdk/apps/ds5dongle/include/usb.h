@@ -7,6 +7,5 @@
 
 int usb_audio_event_handler(void *evt);
 
-void ds5_usb_autostart(void);
 
 #endif //SDK_USB_H

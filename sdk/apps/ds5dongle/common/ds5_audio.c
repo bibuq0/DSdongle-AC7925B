@@ -42,7 +42,6 @@ static u8 spk_tail;
 #define HAPTICS_GAIN 1.0f   /* 触觉增益：对齐 BL616 CFG_DEFAULT_HAPTICS_GAIN=1.0 */
 #endif
 
-#define PACKET_MODE 2
 
 /* 高频诊断日志：会占用串口数毫秒并造成 30ms 音频空档，release 必须关闭 */
 #define AUDIO_VERBOSE_LOG 0      /* 诊断日志：会让音频出现 30ms 空档，release 必须 0 */
@@ -58,7 +57,7 @@ static OS_SEM opus_sem;
 static volatile bool task_created = false;
 
 /* 诊断计数：每秒打印一次，确认上游送数速率是否符合实时 */
-static volatile u32 st_rx_bytes, st_in_frames, st_src_frames, st_elements;
+static volatile u32 st_rx_bytes, st_in_frames, st_elements;
 static u32 st_drops;   /* PCM 队列溢出丢帧计数（对应"停顿+爆音"） */
 static u32 st_log_ms;
 
@@ -72,12 +71,7 @@ static u32 haptics_src_out_cnt;
 /* ---- 扬声器 512 -> 480 多相 sinc 重采样（与 BL616 参考实现一致） ----
  * 主机侧 48kHz，每 512 帧(10.67ms)累加一次，重采样成 480 帧(10ms)一帧 Opus。
  * 系数为离线计算的 q15 定点，运行时只有 int32 乘加，无需浮点库。*/
-#define SPK_RESAMPLE     1      /* 1 = 512->480 重采样（BL616 做法，必须有）；0 = 仅用于实验 */
-#if SPK_RESAMPLE
-#define SPK_IN_FRAMES    512
-#else
-#define SPK_IN_FRAMES    480
-#endif
+#define SPK_IN_FRAMES    512   /* 512 帧输入 -> 480 帧输出（重采样必须有，见 AGENTS.md）*/
 #define SPK_OUT_FRAMES   480
 #define SINC_HALF_TAPS   4
 #define SINC_TAPS        8
@@ -204,7 +198,6 @@ void ds5_audio_set_headset(u8 plugged)
     }
 }
 
-static u32 speaker_src_out_cnt;
 static s16 speaker_src_in[UAC_INPUT_FRAMES * HAPTICS_CHANNELS];   /* 提取出的 ch1/2（重采样前） */
 static queue_t spk_raw_queue;              /* 512 帧原始 PCM（重采样前） */
 typedef struct
@@ -280,7 +273,7 @@ static void ds5_bt_audio_send()
     haptics_slot[1].fresh = false;
     speaker_slot[0].fresh = false;
     speaker_slot[1].fresh = false;
-    /* 只用 0x39 双帧音频（PACKET_MODE 2），0x35/0x36 已删除 */
+    /* 0x39：两个扬声器槽 + 两个触觉槽，凑满两帧后发送 */
     ds5_report_send_double_speaker_haptics(
         speaker_slot[0].data,
         speaker_slot[1].data,
@@ -320,13 +313,7 @@ static int haptics_src_output(void* priv, void* data, int len)
         if (haptics_buf_pos == HAPTICS_BUF_SIZE)
         {
             haptics_buf_pos = 0;
-            if (PACKET_MODE == 1)
             {
-                memcpy(haptics_slot[1].data,haptics_buf,HAPTICS_BUF_SIZE);
-                haptics_slot[1].fresh = true;
-                ds5_bt_audio_send();
-            }
-            if (PACKET_MODE == 2){
                 if (!haptics_slot[0].fresh) {
                     memcpy(haptics_slot[0].data,haptics_buf, HAPTICS_BUF_SIZE);
                     haptics_slot[0].fresh = true;
@@ -372,16 +359,14 @@ static void ds5_audio_task(void* priv)
             } else if (now - st_log_ms >= 1000) {
                 u32 dt = now - st_log_ms;
 #if AUDIO_VERBOSE_LOG
-                log_info("RX %u B/s in %u fr/s src %u fr/s elem %u/s",
+                log_info("RX %u B/s in %u fr/s elem %u/s",
                          (unsigned)(st_rx_bytes * 1000 / dt),
                          (unsigned)(st_in_frames * 1000 / dt),
-                         (unsigned)(st_src_frames * 1000 / dt),
                          (unsigned)(st_elements * 1000 / dt));
 #endif
                 st_rx_bytes = 0;
                 st_in_frames = 0;
-                st_src_frames = 0;
-                st_elements = 0;
+                        st_elements = 0;
                 st_log_ms = now;
             }
         }
@@ -501,11 +486,7 @@ static void ds5_audio_opus_task(void* priv)
             resample_512_480_mono(spk_mono_in, spk_mono_out);
             enc_pcm = spk_mono_out;
         } else {
-#if SPK_RESAMPLE
             resample_512_480(raw_opus.data, spk_resamp_out);
-#else
-            memcpy(spk_resamp_out, raw_opus.data, sizeof(spk_resamp_out));
-#endif
             enc_pcm = spk_resamp_out;
         }
 

@@ -138,11 +138,7 @@ void app_main(void)
     it.name = "bt";
     start_app(&it);
     uart_cmd_init();
-    /* 不再开机即枚举：先等手柄连上，再在 ds5_on_connected() 里 usb_start()。
-     * 原因：先枚举会让 Windows 在手柄就绪前打开音频流并写入它记住的音量，
-     * 手柄连上后主机音量事件又会覆盖我们下发的默认值，表现为"刷完固件音量很小"。
-     * 需要调试早期 USB 行为时，把下面一行改为 ds5_usb_autostart(); */
-    /* ds5_usb_autostart(); */
+    /* USB 不在这里枚举：等手柄连上（ds5_on_connected）后再 usb_start()，
+     * 与 BL616 的 USB gating 一致，避免主机在手柄就绪前打开音频流。*/
 
-    // os_task_create(ds5dongle_task, NULL, 10, 1000, 0, "ds5dongle_task");
 }
