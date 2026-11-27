@@ -64,7 +64,12 @@ static u32 haptics_src_out_cnt;
 /* ---- 扬声器 512 -> 480 多相 sinc 重采样（与 BL616 参考实现一致） ----
  * 主机侧 48kHz，每 512 帧(10.67ms)累加一次，重采样成 480 帧(10ms)一帧 Opus。
  * 系数为离线计算的 q15 定点，运行时只有 int32 乘加，无需浮点库。*/
+#define SPK_RESAMPLE     0      /* 1 = 512->480 重采样（BL616 做法）；0 = 1:1 直通（实时） */
+#if SPK_RESAMPLE
 #define SPK_IN_FRAMES    512
+#else
+#define SPK_IN_FRAMES    480
+#endif
 #define SPK_OUT_FRAMES   480
 #define SINC_HALF_TAPS   4
 #define SINC_TAPS        8
@@ -92,6 +97,7 @@ static s16 spk_acc_in[SPK_IN_FRAMES * 2];
 static s16 spk_resamp_out[SPK_OUT_FRAMES * 2];
 static u32 spk_acc_pos;      /* 已累加帧数 */
 
+static void resample_512_480(const s16 *in, s16 *out) __attribute__((unused));
 static void resample_512_480(const s16 *in, s16 *out)
 {
     for (int i = 0; i < SPK_OUT_FRAMES; i++) {
@@ -388,7 +394,11 @@ static void ds5_audio_opus_task(void* priv)
             continue;
         }
         /* 重采样和编码在同一任务内连续完成（BL616 结构） */
+#if SPK_RESAMPLE
         resample_512_480(raw_opus.data, spk_resamp_out);
+#else
+        memcpy(spk_resamp_out, raw_opus.data, sizeof(spk_resamp_out));
+#endif
 
         u8 opus_data[SPEAKER_OPUS_SIZE];
         memset(opus_data, 0, sizeof(opus_data));
