@@ -29,7 +29,7 @@
 #define SPEAKER_BUF_SIZE (480 * 2)
 #define SPEAKER_OPUS_SIZE 200
 #define SPEAKER_CHANNELS 2
-#define SPEAKER_PCM_QUEUE_DEPTH 2
+#define SPEAKER_PCM_QUEUE_DEPTH 4    /* 2 太浅：一次 20ms 掉期就会被生产者覆盖 -> 停顿+爆音 */
 
 /* 扬声器关闭后补发的静音周期数（与 BL616 一致） */
 #define SPK_TAIL_CYCLES 3
@@ -51,6 +51,7 @@ static volatile bool task_created = false;
 
 /* 诊断计数：每秒打印一次，确认上游送数速率是否符合实时 */
 static volatile u32 st_rx_bytes, st_in_frames, st_src_frames, st_elements;
+static u32 st_drops;   /* PCM 队列溢出丢帧计数（对应"停顿+爆音"） */
 static u32 st_log_ms;
 
 static void* haptics_src;
@@ -264,7 +265,13 @@ static int speaker_src_output(void* priv, void* data, int len)
             memcpy(element.data,speaker_buf,SPEAKER_BUF_SIZE * sizeof(s16));
             if (queue_count(&spk_pcm_queue) == SPEAKER_PCM_QUEUE_DEPTH)
             {
+                /* 队列满说明编码任务被拖欠了一次以上；丢最旧元素会造成 10ms 静音+波形断裂
+                 * （用户听到的"停顿一下+爆音"）。计数并限频上报，便于定位。*/
                 queue_pop(&spk_pcm_queue, NULL);
+                st_drops++;
+                if ((st_drops & 0x0F) == 1) {
+                    log_error("spk queue overflow, drops=%u", (unsigned)st_drops);
+                }
             }
             queue_push(&spk_pcm_queue, &element);
             st_elements++;
