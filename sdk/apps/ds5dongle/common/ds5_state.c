@@ -15,7 +15,7 @@
  * 说明本链路的实际输出电平比 BL616 高约 6 dB（幅度约 2 倍）。
  * 这里按百分比缩放对齐听感；解码/重采样链路本身已核对无增益。*/
 #ifndef DS5_VOLUME_SCALE_PCT
-#define DS5_VOLUME_SCALE_PCT 50
+#define DS5_VOLUME_SCALE_PCT 100   /* 100 = 不缩放；50 曾尝试对齐 BL616 但实测拉满变小，已回退 */
 #endif
 
 void ds5_state_copy_volume_state(u8* buf,u8 len);
