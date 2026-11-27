@@ -31,7 +31,7 @@ const struct task_info task_info_table[] = {
     {"btstack",             18,     768,      384 },
     {"hid_report",           8,     512,        0, NULL, 1 },
     {"audio_src",           12,     1024,        0, NULL, 2 },
-    {"audio_opus",          11,     10240,        0, NULL, 2 },
+    {"audio_opus",          13,     10240,        0, NULL, 2 },   /* 编码优先于累加重采样：避免被推迟 ~16ms 导致 0x39 晚发、手柄缓冲空档（停顿+爆音） */
     {"mic_proc",            10,     4096,        0, NULL, 2 },
 
     {0, 0, 0, 0, 0},
