@@ -11,9 +11,16 @@
 #include "ds5_report.h"
 #include "ds5_state.h"
 
+/* 手柄音量电平标定：实测 BL616 的音量 100 ≈ 本方案的 50，
+ * 说明本链路的实际输出电平比 BL616 高约 6 dB（幅度约 2 倍）。
+ * 这里按百分比缩放对齐听感；解码/重采样链路本身已核对无增益。*/
+#ifndef DS5_VOLUME_SCALE_PCT
+#define DS5_VOLUME_SCALE_PCT 50
+#endif
+
 void ds5_state_copy_volume_state(u8* buf,u8 len);
 
-static u8 spk_vol = DS5_DEFAULT_SPK_VOL; // 0-100
+static u8 spk_vol = DS5_DEFAULT_SPK_VOL * DS5_VOLUME_SCALE_PCT / 100; // 0-100
 static u8 mic_vol = 48;  // 0-48（仅记录；默认不覆写手柄麦克风增益）
 
 /* BL616 的做法：flags0 只置 AllowAudioControl(0x80)，flags1 只置 AllowLedColor(0x04)，
@@ -59,6 +66,7 @@ void ds5_state_set_vol_from_uac(int raw)
     } else if (vol > 127) {
         vol = 127;                                  /* DS 实际只用 0x3d-0x64，上限按 BL616 放 127 */
     }
+    vol = vol * DS5_VOLUME_SCALE_PCT / 100;         /* 电平标定：对齐 BL616 听感 */
     spk_vol = (u8)vol;
 
     {
