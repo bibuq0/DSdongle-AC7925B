@@ -181,6 +181,13 @@ static SetStateData init_state = {
     .LedBlue = 0x00,
 };
 
+/* 主机开始播放时再发一次 primer：连接时那一次可能早于音频通路就绪，
+ * 表现为"开流无声、滑一下音量才有"。*/
+void ds5_bt_resend_state(void)
+{
+    ds5_report_send_state(&init_state);
+}
+
 void ds5_on_connected(void)
 {
     usb_deferred_disc_cancel();
