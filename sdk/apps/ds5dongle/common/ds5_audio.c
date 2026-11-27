@@ -32,7 +32,7 @@
 #define SPEAKER_PCM_QUEUE_DEPTH 4    /* 2 太浅：一次 20ms 掉期就会被生产者覆盖 -> 停顿+爆音 */
 
 /* 扬声器关闭后补发的静音周期数（与 BL616 一致） */
-#define SPK_TAIL_CYCLES 3
+#define SPK_TAIL_CYCLES 10   /* 关闭后补发的静音周期：3 时手柄可能残留底噪，加长到 10(约210ms) */
 static u8 spk_tail;
 
 #define HAPTICS_GAIN 2.0f
