@@ -56,6 +56,11 @@ static bool hid_interrupt_pending;  // Interrupt 通道创建请求已提交，�
  * 上报输入，因此用"输入静默"作为链路死亡的等价判据：超过阈值无输入即主动断开，
  * 交给既有的重连流程恢复。 */
 #define BT_INPUT_SILENCE_MS   3000
+/* BT 发送延迟统计日志：串口打印会打断音频（30ms 空档），release 默认关闭 */
+#ifndef BT_TX_LAT_LOG
+#define BT_TX_LAT_LOG 0
+#endif
+
 static volatile u32 s_last_input_ms;
 static u8 s_link_watch_armed;
 static void *s_link_watch_timer;
@@ -333,6 +338,7 @@ static void bt_l2cap_handle_credits(const u8 *packet, u16 size)
                 if (dt > s_lat_max) {
                     s_lat_max = dt;
                 }
+#if BT_TX_LAT_LOG
                 if (dt >= 25) {
                     s_lat_cnt++;
                     log_error("bt tx latency %ums (count=%u)", (unsigned)dt, (unsigned)s_lat_cnt);
@@ -342,6 +348,10 @@ static void bt_l2cap_handle_credits(const u8 *packet, u16 size)
                     s_lat_n = 0;
                     s_lat_max = 0;
                 }
+#else
+                (void)dt;
+                (void)s_lat_cnt;
+#endif
                 queue_pop(&interrupt_queue, NULL);
                 sent = true;
             } else
