@@ -27,7 +27,7 @@
 /* 实验开关：强制认为未插耳麦（始终 0xD3 + 1ch），
  * 用于验证 0xD6 耳机通路是否导致音量偏大。验证完改回 0。*/
 #ifndef DS5_FORCE_SPEAKER_TAG
-#define DS5_FORCE_SPEAKER_TAG 1
+#define DS5_FORCE_SPEAKER_TAG 0
 #endif
 
 static void usb_deferred_disc_cancel(void);   /* 前向声明：连接时取消延迟断开 */
