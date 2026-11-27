@@ -286,4 +286,7 @@ void ds5_report_send_speaker_haptics(const u8* speaker,const s8* haptics);
 void ds5_report_send_state_speaker_haptics(const u8* speaker,const s8* haptics);
 void ds5_report_send_double_speaker_haptics(const u8* speaker, const u8* speaker2,const s8* haptics, const s8* haptics2);
 
+/* 耳麦插拔状态（影响 0x39 里扬声器块用 0xD6 还是 0xD3） */
+void ds5_report_set_headset(u8 plugged);
+
 #endif //SDK_DS5_REPORT_H

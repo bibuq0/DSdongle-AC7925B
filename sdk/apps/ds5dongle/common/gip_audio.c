@@ -134,6 +134,16 @@ void gip_mic_feed(const u8 *data, u16 len)
  *（新建任务的栈申请在本 SDK 里会失败，因此复用已有任务）。 */
 void gip_audio_prime(void);
 
+
+/* 开/关麦克风流时复位解码器（同 BL616 的 OPUS_RESET_STATE），避免残留状态。*/
+void gip_mic_reset(void)
+{
+    if (s_mic_dec) {
+        opus_decoder_ctl(s_mic_dec, OPUS_RESET_STATE);
+    }
+    s_mic_rd = s_mic_wr = 0;
+}
+
 void gip_mic_decode(void)
 {
     int n, err = 0;

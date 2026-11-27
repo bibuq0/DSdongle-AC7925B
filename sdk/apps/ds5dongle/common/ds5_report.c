@@ -44,6 +44,13 @@ static const uint8_t state_init_data[63] = {
     0x53, 0x9f, 0x28, 0x35, 0xa5, 0xa8, 0x0c, 0x8b
 };
 static u8 reportSeqCounter = 0;
+/* 手柄是否插了耳麦（来自 BT 输入包 payload[53] bit0，同 BL616 DS5_HEADSET_BYTE） */
+static volatile u8 s_headset_plugged;
+
+void ds5_report_set_headset(u8 plugged)
+{
+    s_headset_plugged = plugged ? 1 : 0;
+}
 static u8 packetCounter = 0;
 
 void ds5_report_feature_update(u8 report_id, const u8* data, u8 size)
@@ -258,7 +265,8 @@ void ds5_report_send_double_speaker_haptics(const u8* speaker, const u8* speaker
     memcpy(pkt + i, haptics2, 64);
     i += 64;
 
-    pkt[i++] = 0xD3;            /* tag: speaker (double frame) */
+    /* 插耳麦时用 0xD6（HEAD SET），否则 0xD3（SPEAKER），与 BL616 一致 */
+    pkt[i++] = s_headset_plugged ? 0xD6 : 0xD3;
     pkt[i++] = 200;
     memcpy(pkt + i, speaker, 200);
     i += 200;

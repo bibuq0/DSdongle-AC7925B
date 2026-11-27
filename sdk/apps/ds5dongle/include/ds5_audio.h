@@ -11,4 +11,7 @@ void ds5_audio_init(void);
 /* 主机关闭扬声器流：补几个周期的静音帧，避免手柄残留最后一段声音 */
 void ds5_audio_speaker_closed(void);
 
+/* 主机打开扬声器流：复位 Opus 编码器与累加器 */
+void ds5_audio_play_open(void);
+
 #endif //SDK_DS5_AUDIO_H

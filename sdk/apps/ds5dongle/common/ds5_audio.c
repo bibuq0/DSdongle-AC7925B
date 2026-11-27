@@ -361,6 +361,19 @@ static void ds5_audio_mic_task(void *priv)
     }
 }
 
+
+/* 主机打开扬声器流：复位编码器与累加器（同 BL616 开流时的 OPUS_RESET_STATE），
+ * 避免上一轮残留的状态/尾音混进新流。*/
+void ds5_audio_play_open(void)
+{
+    if (opus_enc) {
+        opus_encoder_ctl(opus_enc, OPUS_RESET_STATE);
+    }
+    spk_acc_pos = 0;
+    spk_tail = 0;
+    memset(spk_acc_in, 0, sizeof(spk_acc_in));
+}
+
 void ds5_audio_speaker_closed(void)
 {
     spk_tail = SPK_TAIL_CYCLES;

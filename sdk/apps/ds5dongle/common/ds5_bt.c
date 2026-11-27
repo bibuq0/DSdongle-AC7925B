@@ -115,6 +115,11 @@ void ds5_hid_input_report(const u8* packet, u16 size)
     }
 #endif
 
+    /* 耳麦插拔：payload[53] bit0（同 BL616 的 DS5_HEADSET_BYTE）*/
+    if (size >= 57) {
+        ds5_report_set_headset(packet[3 + 53] & 1);
+    }
+
     if (ds5_usb_gip_mode) {
         /* GIP persona：把 DS5 输入喂给 GIP 编码器（state 从 LX 开始，与 DS5 负载同偏移） */
         gip_set_input(packet + 3, 63);

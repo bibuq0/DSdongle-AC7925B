@@ -291,6 +291,7 @@ int usb_audio_event_handler(void *evt)
     case USB_AUDIO_PLAY_OPEN:
         log_info("USB_AUDIO_PLAY_OPEN");
         set_uac_speaker_rx_handler(usb_id, NULL, uac_speaker_rx_handler);
+        ds5_audio_play_open();     /* 复位 Opus 编码器与累加器 */
         break;
     case USB_AUDIO_PLAY_CLOSE:
         log_info("USB_AUDIO_PLAY_CLOSE");
@@ -299,11 +300,13 @@ int usb_audio_event_handler(void *evt)
     case USB_AUDIO_MIC_OPEN:
         log_info("USB_AUDIO_MIC_OPEN");
         set_uac_mic_tx_handler(usb_id,NULL,uac_mic_tx_handler);
+        gip_mic_reset();            /* 复位解码器，避免上一轮流残留 */
         ds5_bt_mic_status(1);       /* 让手柄开始推送麦克风 Opus 帧 */
         break;
     case USB_AUDIO_MIC_CLOSE:
         /* SDK 在关闭时会清空 mic_tx_handler，这里补回，避免后续再打开时送静音 */
         set_uac_mic_tx_handler(usb_id, NULL, uac_mic_tx_handler);
+        gip_mic_reset();
         break;
     case USB_AUDIO_SET_PLAY_VOL:
             int l = (int)((u32)value & 0xffff);
