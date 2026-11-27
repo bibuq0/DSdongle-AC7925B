@@ -98,6 +98,12 @@ static const s16 sinc_q15[RESAMP_PHASES][SINC_TAPS] = {
     {   -86,    799,  -2133,   4234,  30216,      0,   -313,     51},
 };
 
+/* 编码器声道跟随耳麦（BL616: 无耳麦 1ch、有耳麦 2ch） */
+static OpusEncoder *opus_enc;
+static int enc_channels = 1;
+static s16 spk_mono_in[SPK_IN_FRAMES];
+static s16 spk_mono_out[SPK_OUT_FRAMES];
+
 static s16 spk_acc_in[SPK_IN_FRAMES * 2];
 static s16 spk_resamp_out[SPK_OUT_FRAMES * 2];
 static u32 spk_acc_pos;      /* 已累加帧数 */
@@ -128,9 +134,75 @@ static void resample_512_480(const s16 *in, s16 *out)
     }
 }
 
+/* 单声道版 512->480（编码器 1ch 时使用） */
+static void resample_512_480_mono(const s16 *in, s16 *out) __attribute__((unused));
+static void resample_512_480_mono(const s16 *in, s16 *out)
+{
+    for (int i = 0; i < SPK_OUT_FRAMES; i++) {
+        u32 src_pos = (u32)i * 16;
+        int center = (int)(src_pos / RESAMP_PHASES);
+        int phase  = (int)(src_pos % RESAMP_PHASES);
+        const s16 *c = sinc_q15[phase];
+        s32 sum = (1 << 14);
+        for (int t = 0; t < SINC_TAPS; t++) {
+            int idx = center - (SINC_HALF_TAPS - 1) + t;
+            if (idx < 0) idx = 0;
+            else if (idx >= SPK_IN_FRAMES) idx = SPK_IN_FRAMES - 1;
+            sum += (s32)in[idx] * c[t];
+        }
+        out[i] = (s16)(sum >> 15);
+    }
+}
+
+/* 立体声 -> 单声道下混（480 帧） */
+static void downmix_512_mono(const s16 *in, s16 *out)
+{
+    for (int i = 0; i < SPK_IN_FRAMES; i++) {
+        out[i] = (s16)((in[i * 2] + in[i * 2 + 1]) / 2);
+    }
+}
+
+/* 编码器创建 + 参数（BL616 一致，除有意偏离的码率/复杂度/带宽） */
+static int encoder_open(int channels)
+{
+    int err = 0;
+    OpusEncoder *enc = opus_encoder_create(48000, channels,
+                                           OPUS_APPLICATION_RESTRICTED_CELT, &err);
+    if (err != 0 || !enc) {
+        log_error("opus encoder create failed: %d", err);
+        return -1;
+    }
+    opus_encoder_ctl(enc, OPUS_SET_EXPERT_FRAME_DURATION(OPUS_FRAMESIZE_10_MS));
+    opus_encoder_ctl(enc, OPUS_SET_BITRATE(160000));
+    opus_encoder_ctl(enc, OPUS_SET_VBR(1));
+    opus_encoder_ctl(enc, OPUS_SET_COMPLEXITY(3));
+    opus_encoder_ctl(enc, OPUS_SET_PREDICTION_DISABLED(1));
+    opus_encoder_ctl(enc, OPUS_SET_MAX_BANDWIDTH(OPUS_BANDWIDTH_FULLBAND));
+    opus_enc = enc;
+    enc_channels = channels;
+    return 0;
+}
+
+/* 耳麦插拔：切换 1ch/2ch（BL616 的 encoder_reinit 语义） */
+void ds5_audio_set_headset(u8 plugged)
+{
+    int want = plugged ? 2 : 1;
+    if (!opus_enc || want == enc_channels) {
+        return;
+    }
+    OpusEncoder *old = opus_enc;
+    opus_enc = NULL;
+    if (encoder_open(want) != 0) {
+        opus_enc = old;         /* 失败则保留原编码器 */
+        return;
+    }
+    if (old) {
+        opus_encoder_destroy(old);
+    }
+}
+
 static u32 speaker_src_out_cnt;
 static s16 speaker_src_in[UAC_INPUT_FRAMES * HAPTICS_CHANNELS];   /* 提取出的 ch1/2（重采样前） */
-static OpusEncoder *opus_enc;
 static queue_t spk_raw_queue;              /* 512 帧原始 PCM（重采样前） */
 typedef struct
 {
@@ -418,17 +490,26 @@ static void ds5_audio_opus_task(void* priv)
             log_error("spk_raw_queue pop failed");
             continue;
         }
-        /* 重采样和编码在同一任务内连续完成（BL616 结构） */
+        /* 重采样和编码在同一任务内连续完成（BL616 结构）。
+         * 声道跟随耳麦：1ch 时先下混再单声道重采样（省带宽，同 BL616）。*/
+        const s16 *enc_pcm;
+        if (enc_channels == 1) {
+            downmix_512_mono(raw_opus.data, spk_mono_in);
+            resample_512_480_mono(spk_mono_in, spk_mono_out);
+            enc_pcm = spk_mono_out;
+        } else {
 #if SPK_RESAMPLE
-        resample_512_480(raw_opus.data, spk_resamp_out);
+            resample_512_480(raw_opus.data, spk_resamp_out);
 #else
-        memcpy(spk_resamp_out, raw_opus.data, sizeof(spk_resamp_out));
+            memcpy(spk_resamp_out, raw_opus.data, sizeof(spk_resamp_out));
 #endif
+            enc_pcm = spk_resamp_out;
+        }
 
         u8 opus_data[SPEAKER_OPUS_SIZE];
         memset(opus_data, 0, sizeof(opus_data));
         u32 enc_t0 = sys_timer_get_ms();
-        int encoded_len = opus_encode(opus_enc, spk_resamp_out, 480, opus_data, SPEAKER_OPUS_SIZE);
+        int encoded_len = opus_encode(opus_enc, enc_pcm, 480, opus_data, SPEAKER_OPUS_SIZE);
         {
             /* 编码耗时统计：每秒一条，用来决定 complexity 还能不能往上提 */
             static u32 enc_n, enc_sum_ms, enc_max_ms;
@@ -505,20 +586,7 @@ void ds5_audio_init(void)
        tasks start. Failed or disabled backends keep the software path. */
     opus_pi32v2_init();
     log_info("opus acceleration backends: 0x%x", opus_pi32v2_backends());
-    int opus_err = 0;
-    opus_enc = opus_encoder_create(48000,2,OPUS_APPLICATION_RESTRICTED_CELT,&opus_err);
-    if (opus_err != 0)
-    {
-        log_error("opus encoder create failed: %d", opus_err);
-    }
-    /* 参数与 BL616 参考实现保持一致（128k VBR / complexity 0 / 关闭预测 /
-     * 带宽上限 24kHz），否则码流占用和手柄侧解码负载都和参考不同。 */
-    opus_encoder_ctl(opus_enc,OPUS_SET_EXPERT_FRAME_DURATION(OPUS_FRAMESIZE_10_MS));
-    opus_encoder_ctl(opus_enc,OPUS_SET_BITRATE(160000));                          /* 160kbps（VBR 目标码率） */
-    opus_encoder_ctl(opus_enc,OPUS_SET_VBR(1));                             /* VBR，同 BL616；不足 200 字节补零 */
-    opus_encoder_ctl(opus_enc,OPUS_SET_COMPLEXITY(3));  /* 5 时偶发 max=20ms（被抢占掉期）-> 降到 3 留余量 */
-    opus_encoder_ctl(opus_enc,OPUS_SET_PREDICTION_DISABLED(1));  /* BL616 原值 */
-    opus_encoder_ctl(opus_enc,OPUS_SET_MAX_BANDWIDTH(OPUS_BANDWIDTH_FULLBAND)); /* 全带宽，不做 24kHz 限制 */
+    encoder_open(1);   /* 默认无耳麦 -> 1ch（BL616 同） */
 
     bool queue_created = queue_init(&spk_raw_queue, sizeof(raw_element), SPEAKER_PCM_QUEUE_DEPTH);
     if (!queue_created)
@@ -566,7 +634,7 @@ void ds5_audio_init(void)
         mic_task_err ||
         task_err ||
         opus_task_err ||
-        opus_err)
+        !opus_enc)
     {
         os_sem_del(&uac_sem, OS_DEL_ALWAYS);
         free(spk_raw_queue.data);

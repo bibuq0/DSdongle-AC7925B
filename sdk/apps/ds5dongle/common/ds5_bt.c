@@ -23,6 +23,7 @@
 #include "gip_audio.h"
 #include "crc.h"
 #include "ds5_usb.h"
+#include "ds5_audio.h"
 
 extern u8 ds5_usb_gip_mode;
 
@@ -118,7 +119,9 @@ void ds5_hid_input_report(const u8* packet, u16 size)
 
     /* 耳麦插拔：payload[53] bit0（同 BL616 的 DS5_HEADSET_BYTE）*/
     if (size >= 57) {
-        ds5_report_set_headset(packet[3 + 53] & 1);
+        u8 plugged = packet[3 + 53] & 1;
+        ds5_report_set_headset(plugged);
+        ds5_audio_set_headset(plugged);   /* 编码器 1ch/2ch 跟随耳麦 */
     }
 
     if (ds5_usb_gip_mode) {

@@ -14,4 +14,7 @@ void ds5_audio_speaker_closed(void);
 /* 主机打开扬声器流：复位 Opus 编码器与累加器 */
 void ds5_audio_play_open(void);
 
+/* 耳麦插拔：编码器在 1ch/2ch 之间切换（BL616 语义）*/
+void ds5_audio_set_headset(u8 plugged);
+
 #endif //SDK_DS5_AUDIO_H
