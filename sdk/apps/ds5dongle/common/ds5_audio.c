@@ -309,7 +309,7 @@ static void ds5_audio_task(void* priv)
             spk_acc_in[spk_acc_pos * 2 + 1] = speaker_src_in[i * 2 + 1];
             if (++spk_acc_pos >= SPK_IN_FRAMES) {
                 spk_acc_pos = 0;
-                raw_element raw;
+                static raw_element raw;   /* 4KB：不能放栈上，audio_src 栈仅 4KB */
                 memcpy(raw.data, spk_acc_in, sizeof(raw.data));
                 if (queue_count(&spk_raw_queue) >= SPEAKER_PCM_QUEUE_DEPTH) {
                     queue_pop(&spk_raw_queue, NULL);
@@ -368,7 +368,7 @@ static void ds5_audio_opus_task(void* priv)
         /* 扬声器编码：麦克风解码已拆到独立的 mic_proc 任务（同在核 1），
          * 这里可以恢复永久等待，空闲时不再空转。 */
         os_sem_set(&opus_sem, 0);
-        raw_element raw;
+        static raw_element raw_opus;   /* 4KB：放静态区，避免压爆任务栈 */
         if (queue_count(&spk_raw_queue) == 0)
         {
             /* 尾巴帧只由 USB 音频流关闭事件触发（ds5_audio_speaker_closed）。
@@ -382,13 +382,13 @@ static void ds5_audio_opus_task(void* priv)
                 continue;
             }
         }
-        else if (!queue_pop(&spk_raw_queue, &raw))
+        else if (!queue_pop(&spk_raw_queue, &raw_opus))
         {
             log_error("spk_raw_queue pop failed");
             continue;
         }
         /* 重采样和编码在同一任务内连续完成（BL616 结构） */
-        resample_512_480(raw.data, spk_resamp_out);
+        resample_512_480(raw_opus.data, spk_resamp_out);
 
         u8 opus_data[SPEAKER_OPUS_SIZE];
         memset(opus_data, 0, sizeof(opus_data));
