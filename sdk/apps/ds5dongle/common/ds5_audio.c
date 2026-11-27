@@ -117,18 +117,14 @@ static void resample_512_480(const s16 *in, s16 *out)
     }
 }
 
-static void* speaker_src;
-static s16 speaker_src_in[UAC_INPUT_FRAMES * HAPTICS_CHANNELS];
-// SRC
-static s16 speaker_buf[SPEAKER_BUF_SIZE];
-static u16 speaker_buf_pos;
 static u32 speaker_src_out_cnt;
+static s16 speaker_src_in[UAC_INPUT_FRAMES * HAPTICS_CHANNELS];   /* 提取出的 ch1/2（重采样前） */
 static OpusEncoder *opus_enc;
-static queue_t spk_pcm_queue;
+static queue_t spk_raw_queue;              /* 512 帧原始 PCM（重采样前） */
 typedef struct
 {
-    s16 data[SPEAKER_BUF_SIZE];
-} pcm_element;
+    s16 data[SPK_IN_FRAMES * 2];           /* 512 帧立体声，重采样在编码任务内做 */
+} raw_element;
 
 static struct
 {
@@ -242,54 +238,6 @@ static int haptics_src_output(void* priv, void* data, int len)
     return len;
 }
 
-static int speaker_src_output(void* priv, void* data, int len)
-{
-    s16* pcm = (s16*)data;
-    int samples = len / sizeof(s16); // 交织的 2 声道
-    st_src_frames += (u32)(samples / 2);
-
-    if (speaker_src_out_cnt < 4)
-    {
-        speaker_src_out_cnt++;
-        log_info("speaker src out: %d bytes", len);
-    }
-
-    for (int i = 0; i < samples; i++)
-    {
-        speaker_buf[speaker_buf_pos++] = pcm[i];
-
-        if (speaker_buf_pos == SPEAKER_BUF_SIZE)
-        {
-            speaker_buf_pos = 0;
-            pcm_element element;
-            memcpy(element.data,speaker_buf,SPEAKER_BUF_SIZE * sizeof(s16));
-            if (queue_count(&spk_pcm_queue) == SPEAKER_PCM_QUEUE_DEPTH)
-            {
-                /* 队列满说明编码任务被拖欠了一次以上；丢最旧元素会造成 10ms 静音+波形断裂
-                 * （用户听到的"停顿一下+爆音"）。计数并限频上报，便于定位。*/
-                queue_pop(&spk_pcm_queue, NULL);
-                st_drops++;
-                if ((st_drops & 0x0F) == 1) {
-                    log_error("spk queue overflow, drops=%u", (unsigned)st_drops);
-                }
-            }
-            queue_push(&spk_pcm_queue, &element);
-            st_elements++;
-            /* 对齐 BL616：1024 帧（=2 个 480 帧 Opus 帧）作为一个发送周期，
-             * 每个周期只 post 一次信号量。BL616 注释指出：每 512 帧就 post 一次
-             * 会造成"背靠背信号量突发"，在 Linux 上表现为卡顿/爆音。*/
-            {
-                static u8 elem_parity;
-                elem_parity ^= 1;
-                if (elem_parity == 0) {
-                    os_sem_post(&opus_sem);
-                }
-            }
-        }
-    }
-
-    return len;
-}
 
 static void ds5_audio_task(void* priv)
 {
@@ -353,14 +301,31 @@ static void ds5_audio_task(void* priv)
             log_error("haptics src push: %d", h_pret);
         }
 
-        /* 累加到 512 帧后做一次 512->480 多相 sinc 重采样（与 BL616 一致） */
+        /* 只做收数与累加（memcpy 级工作），重采样搬到编码任务里。
+         * 与 BL616 一致：重采样和编码在同一任务内连续执行，中间不会被
+         * 高优先级收数任务抢占，消除偶发 max=20ms 从而消除停顿+爆音。*/
         for (int i = 0; i < UAC_INPUT_FRAMES; i++) {
             spk_acc_in[spk_acc_pos * 2 + 0] = speaker_src_in[i * 2 + 0];
             spk_acc_in[spk_acc_pos * 2 + 1] = speaker_src_in[i * 2 + 1];
             if (++spk_acc_pos >= SPK_IN_FRAMES) {
                 spk_acc_pos = 0;
-                resample_512_480(spk_acc_in, spk_resamp_out);
-                speaker_src_output(NULL, spk_resamp_out, sizeof(spk_resamp_out));
+                raw_element raw;
+                memcpy(raw.data, spk_acc_in, sizeof(raw.data));
+                if (queue_count(&spk_raw_queue) >= SPEAKER_PCM_QUEUE_DEPTH) {
+                    queue_pop(&spk_raw_queue, NULL);
+                    st_drops++;
+                    if ((st_drops & 0x0F) == 1) {
+                        log_error("spk raw overflow, drops=%u", (unsigned)st_drops);
+                    }
+                }
+                queue_push(&spk_raw_queue, &raw);
+                st_elements++;
+                /* 1024 帧（=2 个 Opus 帧）一个周期，每周期只 post 一次 */
+                static u8 elem_parity;
+                elem_parity ^= 1;
+                if (elem_parity == 0) {
+                    os_sem_post(&opus_sem);
+                }
             }
         }
     }
@@ -403,30 +368,32 @@ static void ds5_audio_opus_task(void* priv)
         /* 扬声器编码：麦克风解码已拆到独立的 mic_proc 任务（同在核 1），
          * 这里可以恢复永久等待，空闲时不再空转。 */
         os_sem_set(&opus_sem, 0);
-        pcm_element element;
-        if (queue_count(&spk_pcm_queue) == 0)
+        raw_element raw;
+        if (queue_count(&spk_raw_queue) == 0)
         {
             /* 尾巴帧只由 USB 音频流关闭事件触发（ds5_audio_speaker_closed）。
              * 不能用「队列空」判断：队列是来一帧取一帧的脉冲式，
              * 每个 10ms 间隔都会被误判成停流，导致每帧夹 3 个静音帧。*/
             if (spk_tail) {
                 spk_tail--;
-                memset(element.data, 0, sizeof(element.data));
+                memset(spk_resamp_out, 0, sizeof(spk_resamp_out));
             } else {
                 os_sem_pend(&opus_sem, 0);
                 continue;
             }
         }
-        else if (!queue_pop(&spk_pcm_queue, &element))
+        else if (!queue_pop(&spk_raw_queue, &raw))
         {
-            log_error("spk_pcm_queue pop failed");
+            log_error("spk_raw_queue pop failed");
             continue;
         }
+        /* 重采样和编码在同一任务内连续完成（BL616 结构） */
+        resample_512_480(raw.data, spk_resamp_out);
 
         u8 opus_data[SPEAKER_OPUS_SIZE];
         memset(opus_data, 0, sizeof(opus_data));
         u32 enc_t0 = sys_timer_get_ms();
-        int encoded_len = opus_encode(opus_enc,element.data,480,opus_data,SPEAKER_OPUS_SIZE);
+        int encoded_len = opus_encode(opus_enc, spk_resamp_out, 480, opus_data, SPEAKER_OPUS_SIZE);
         {
             /* 编码耗时统计：每秒一条，用来决定 complexity 还能不能往上提 */
             static u32 enc_n, enc_sum_ms, enc_max_ms;
@@ -502,7 +469,6 @@ void ds5_audio_init(void)
     /* UAC 扬声器本身就是 48000 Hz，与手柄需要的 48 kHz 一致，
      * 不需要重采样（BL616 需要一个 51200->48000 的重采样器，是因为它那边
      * 主机侧跑 51200）。这里直接旁路，避免 6.25% 的音频被白白丢掉。*/
-    speaker_src = NULL;
     log_info("speaker: 512->480 sinc resample");
     /* Validate FFT normalization/order and the PI32V2 kernels before codec
        tasks start. Failed or disabled backends keep the software path. */
@@ -523,7 +489,7 @@ void ds5_audio_init(void)
     opus_encoder_ctl(opus_enc,OPUS_SET_PREDICTION_DISABLED(1));  /* BL616 原值 */
     opus_encoder_ctl(opus_enc,OPUS_SET_MAX_BANDWIDTH(OPUS_BANDWIDTH_FULLBAND)); /* 全带宽，不做 24kHz 限制 */
 
-    bool queue_created = queue_init(&spk_pcm_queue, sizeof(pcm_element), SPEAKER_PCM_QUEUE_DEPTH);
+    bool queue_created = queue_init(&spk_raw_queue, sizeof(raw_element), SPEAKER_PCM_QUEUE_DEPTH);
     if (!queue_created)
     {
         log_error("pcm queue init failed");
@@ -572,8 +538,8 @@ void ds5_audio_init(void)
         opus_err)
     {
         os_sem_del(&uac_sem, OS_DEL_ALWAYS);
-        free(spk_pcm_queue.data);
-        spk_pcm_queue.data = NULL;
+        free(spk_raw_queue.data);
+        spk_raw_queue.data = NULL;
         if (haptics_src)
         {
             src_base_close(haptics_src);
