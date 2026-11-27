@@ -22,7 +22,6 @@ static u8 mic_vol = 48;  // 0-48（仅记录；默认不覆写手柄麦克风增
  * 等于持续把手柄麦克风增益拉到最大 -> 灵敏度过高、噪声被放大、手柄自带降噪形同失效。
  * 这里改为：只保留扬声器音量（主机滑块可调），麦克风增益交还手柄自己处理。*/
 static SetStateData state = {
-    .AllowAudioControl2 = true,     /* 允许写 AudioControl2.SpeakerCompPreGain */
     .AllowHeadphoneVolume = true,
     .AllowSpeakerVolume = true,
     .AllowMicVolume = false,
