@@ -187,14 +187,6 @@ void ds5_on_connected(void)
     ds5_report_send_state(&init_state);
 }
 
-/* 主机打开音频流时再下发一次状态（含默认音量）。
- * 连接瞬间那一次有时不被采纳，表现为"刷完固件音量很小"。*/
-void ds5_bt_resend_state(void)
-{
-    /* 未连接时 bt_hid_interrupt_send 内部会直接返回，这里无需额外判断 */
-    ds5_report_send_state(&init_state);
-}
-
 void ds5_on_disconnected(void)
 {
     usb_pause(1);
