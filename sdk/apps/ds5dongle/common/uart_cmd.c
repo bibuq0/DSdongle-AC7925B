@@ -11,6 +11,8 @@
 #define LOG_WARN_ENABLE
 #define LOG_INFO_ENABLE
 #define LOG_DEBUG_ENABLE
+
+#define UART_CMD_HB_LOG     0
 #include "debug.h"
 
 extern void go_mask_usb_updata(void);
@@ -22,7 +24,11 @@ static u16 uart_hb_timer;
 static void uart_hb_tick(void *priv)
 {
     (void)priv;
+    /* 串口打印会占用数毫秒，实测会打断音频（39 gap 30ms 紧跟在 HB 日志后）。
+     * 默认关闭；需要排查时再打开。*/
+#if UART_CMD_HB_LOG
     log_info("HB rx_bytes=%u cmds=%u", (unsigned)uart_rx_bytes, (unsigned)uart_cmd_cnt);
+#endif
 }
 
 

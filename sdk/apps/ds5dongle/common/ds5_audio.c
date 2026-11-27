@@ -39,6 +39,9 @@ static u8 spk_tail;
 
 #define PACKET_MODE 2
 
+/* 高频诊断日志：会占用串口数毫秒并造成 30ms 音频空档，release 必须关闭 */
+#define AUDIO_VERBOSE_LOG 0
+
 /* 杰理 SRC 驱动引用的全局配置：完整 SDK 由 sdk/audio/log_config/lib_media_config.c
    提供，本工程没有编译该文件。数值是驱动内部输入缓冲的每通道帧数。*/
 const int config_resample_pcm_frame_buffer = 256;
@@ -178,7 +181,9 @@ static void ds5_bt_audio_send()
             }
             if (gap >= 26) {
                 gap_cnt++;
+#if AUDIO_VERBOSE_LOG
                 log_error("39 gap %ums (count=%u)", (unsigned)gap, (unsigned)gap_cnt);
+#endif
             }
             if (++gap_n >= 500) {
                 log_info("39 gap max=%ums n=%u", (unsigned)gap_max, (unsigned)gap_n);
@@ -297,11 +302,13 @@ static void ds5_audio_task(void* priv)
                 st_log_ms = now;
             } else if (now - st_log_ms >= 1000) {
                 u32 dt = now - st_log_ms;
+#if AUDIO_VERBOSE_LOG
                 log_info("RX %u B/s in %u fr/s src %u fr/s elem %u/s",
                          (unsigned)(st_rx_bytes * 1000 / dt),
                          (unsigned)(st_in_frames * 1000 / dt),
                          (unsigned)(st_src_frames * 1000 / dt),
                          (unsigned)(st_elements * 1000 / dt));
+#endif
                 st_rx_bytes = 0;
                 st_in_frames = 0;
                 st_src_frames = 0;
@@ -438,9 +445,11 @@ static void ds5_audio_opus_task(void* priv)
                 enc_max_ms = dt;
             }
             if (enc_n >= 100) {
+#if AUDIO_VERBOSE_LOG
                 log_info("enc avg=%uus max=%ums n=%u",
                          (unsigned)(enc_sum_ms * 1000 / enc_n),
                          (unsigned)enc_max_ms, (unsigned)enc_n);
+#endif
                 enc_n = 0;
                 enc_sum_ms = 0;
                 enc_max_ms = 0;
