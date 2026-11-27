@@ -14,6 +14,8 @@
 #ifndef DS5_DEFAULT_SPK_VOL
 #define DS5_DEFAULT_SPK_VOL 60   /* 0-100；100 会把扬声器推到最大，刷机后表现为"极响" */
 #endif
+void ds5_state_copy_volume_state(u8* buf,u8 len);
+
 static u8 spk_vol = DS5_DEFAULT_SPK_VOL; // 0-100
 static u8 mic_vol = 48;  // 0-48（仅记录；默认不覆写手柄麦克风增益）
 
@@ -66,6 +68,13 @@ void ds5_state_set_vol_from_uac(int raw)
         pct = 100;
     }
     spk_vol = (u8)pct;
+
+    /* 音量变化才下发一次 0x31（替代原先“每个音频包补发”的做法） */
+    {
+        u8 buf[63];
+        ds5_state_copy_volume_state(buf, sizeof(buf));
+        ds5_report_send_state_raw(buf, sizeof(buf));
+    }
 }
 
 void ds5_state_get_vol(u8 *spk, u8 *mic) {

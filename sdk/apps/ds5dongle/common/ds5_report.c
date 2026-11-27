@@ -218,7 +218,6 @@ void ds5_report_send_double_speaker_haptics(const u8* speaker, const u8* speaker
 
     bt_hid_interrupt_send(pkt, sizeof(pkt));
 
-    u8 state[63];
-    ds5_state_copy_volume_state(state, sizeof(state));
-    ds5_report_send_state_raw(state, sizeof(state));
+    /* 不再在每个音频包后补发一次 0x31 状态（BL616 只在状态变化时发）。
+     * 音量/灯条/震动由主机的输出报文或音量事件触发发送。*/
 }
