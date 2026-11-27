@@ -175,10 +175,10 @@ static SetStateData init_state = {
     .AllowColorLightFadeAnimation = 1,
     .LightFadeAnimation = FadeOut,
     .LightBrightness = Bright,
-    // RGB LED: R, G, B (Nijika Color!)✨
+    /* RGB LED：白色，对齐 BL616 的 CFG_DEFAULT_LED_R/G/B = 0xFF/0xFF/0xFF */
     .LedRed = 0xff,
-    .LedGreen = 0xd7,
-    .LedBlue = 0x00,
+    .LedGreen = 0xff,
+    .LedBlue = 0xff,
 };
 
 /* 主机开始播放时再发一次 primer：连接时那一次可能早于音频通路就绪，
