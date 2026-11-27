@@ -32,6 +32,9 @@
 #define SPEAKER_PCM_QUEUE_DEPTH 4    /* 2 太浅：一次 20ms 掉期就会被生产者覆盖 -> 停顿+爆音 */
 
 /* 扬声器关闭后补发的静音周期数（与 BL616 一致） */
+#ifndef ENCODE_TIMEOUT_MS
+#define ENCODE_TIMEOUT_MS 15   /* 单帧编码超过该值即复位编码器（BL616 的看门狗阈值）*/
+#endif
 #define SPK_TAIL_CYCLES 3    /* 关闭后补发的静音周期（与 BL616 一致）*/
 static u8 spk_tail;
 
@@ -510,6 +513,12 @@ static void ds5_audio_opus_task(void* priv)
         memset(opus_data, 0, sizeof(opus_data));
         u32 enc_t0 = sys_timer_get_ms();
         int encoded_len = opus_encode(opus_enc, enc_pcm, 480, opus_data, SPEAKER_OPUS_SIZE);
+        /* 编码超时看门狗（BL616 [WD-OPUS] 的等价实现）：
+         * 某一帧耗时 >=15ms 说明本轮被打断/掉期，Opus 内部状态会带着错位继续，
+         * 表现为偶发爆音。这里立刻复位编码器，让后续帧从干净状态开始。*/
+        if ((u32)(sys_timer_get_ms() - enc_t0) >= ENCODE_TIMEOUT_MS && opus_enc) {
+            opus_encoder_ctl(opus_enc, OPUS_RESET_STATE);
+        }
         {
             /* 编码耗时统计：每秒一条，用来决定 complexity 还能不能往上提 */
             static u32 enc_n, enc_sum_ms, enc_max_ms;
