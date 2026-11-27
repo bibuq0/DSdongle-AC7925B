@@ -301,12 +301,14 @@ int usb_audio_event_handler(void *evt)
         log_info("USB_AUDIO_MIC_OPEN");
         set_uac_mic_tx_handler(usb_id,NULL,uac_mic_tx_handler);
         gip_mic_reset();            /* 复位解码器，避免上一轮流残留 */
+        ds5_report_set_mic_enabled(1);   /* 0x39 头告知手柄：麦克风开 */
         ds5_bt_mic_status(1);       /* 让手柄开始推送麦克风 Opus 帧 */
         break;
     case USB_AUDIO_MIC_CLOSE:
         /* SDK 在关闭时会清空 mic_tx_handler，这里补回，避免后续再打开时送静音 */
         set_uac_mic_tx_handler(usb_id, NULL, uac_mic_tx_handler);
         gip_mic_reset();
+        ds5_report_set_mic_enabled(0);   /* 0x39 头告知手柄：麦克风关 */
         break;
     case USB_AUDIO_SET_PLAY_VOL:
             int l = (int)((u32)value & 0xffff);

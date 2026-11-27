@@ -52,6 +52,15 @@ static const uint8_t state_init_data[63] = {
 static u8 reportSeqCounter = 0;
 /* 手柄是否插了耳麦（来自 BT 输入包 payload[53] bit0，同 BL616 DS5_HEADSET_BYTE） */
 static volatile u8 s_headset_plugged;
+/* 0x39 音频头的麦克风使能位：0x7F=开、0x7E=关。
+ * 之前固定发 0x7E，等于每个音频包都告诉手柄"麦克风关闭"，
+ * 所以扬声器一出声（0x39 流动）麦克风就没电平。*/
+static volatile u8 s_mic_enabled;
+
+void ds5_report_set_mic_enabled(u8 enabled)
+{
+    s_mic_enabled = enabled ? 1 : 0;
+}
 
 void ds5_report_set_headset(u8 plugged)
 {
@@ -255,7 +264,7 @@ void ds5_report_send_double_speaker_haptics(const u8* speaker, const u8* speaker
 
     pkt[i++] = 0x91;            /* tag: audio control header */
     pkt[i++] = 6;
-    pkt[i++] = 0x7E;            /* mic disabled */
+    pkt[i++] = s_mic_enabled ? 0x7F : 0x7E;   /* 0x7F=麦克风开 / 0x7E=关（BL616 同） */
     const u8 buf_len = DS5_AUDIO_BUF_LEN;   /* BL616 默认 56，可调 */
     pkt[i++] = buf_len;
     pkt[i++] = buf_len;

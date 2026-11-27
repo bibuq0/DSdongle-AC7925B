@@ -289,4 +289,7 @@ void ds5_report_send_double_speaker_haptics(const u8* speaker, const u8* speaker
 /* 耳麦插拔状态（影响 0x39 里扬声器块用 0xD6 还是 0xD3） */
 void ds5_report_set_headset(u8 plugged);
 
+/* 0x39 头的麦克风使能位（0x7F 开 / 0x7E 关）*/
+void ds5_report_set_mic_enabled(u8 enabled);
+
 #endif //SDK_DS5_REPORT_H
