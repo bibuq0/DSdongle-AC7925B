@@ -12,7 +12,7 @@
 #define LOG_INFO_ENABLE
 #define LOG_DEBUG_ENABLE
 
-#define UART_CMD_HB_LOG     0
+#define UART_CMD_HB_LOG     0    /* 心跳日志同样会打断音频，默认 0 */
 #include "debug.h"
 
 extern void go_mask_usb_updata(void);

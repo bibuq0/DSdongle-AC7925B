@@ -6,10 +6,20 @@
 //*********************************************************************************//
 //                                   DEBUG相关配置                                 //
 //*********************************************************************************//
+/* 构建类型总开关：
+ *   0 = 日常/调试版：保留启动、连接、异常日志（默认）
+ *   1 = release 版：彻底关闭打印（串口安静；出问题只能靠救砖重刷）
+ * 只改这一个数字即可在两种固件之间切换。*/
+#ifndef DS5_RELEASE_BUILD
+#define DS5_RELEASE_BUILD                      0
+#endif
+
 #define CONFIG_MPU_DEBUG_ENABLE
 // #define CONFIG_RTOS_STACK_CHECK_ENABLE       //是否启用定时检查任务栈
 // #define CONFIG_MEM_LEAK_CHECK_ENABLE         //是否启用内存泄漏检查(需要包含mem_leak_test.h头文件)
-#define CONFIG_DEBUG_ENABLE                     //打印开关（调试期临时打开，量产前关回）
+#if !DS5_RELEASE_BUILD
+#define CONFIG_DEBUG_ENABLE                     //打印开关（DS5_RELEASE_BUILD=1 时自动关闭）
+#endif
 #define CONFIG_EXCEPTION_SAVED_CONTEXT          //保留双核进入异常前的寄存器现场
 #define CONFIG_RELEASE_ENABLE
 #define CONFIG_CXX_SUPPORT                      //使能C++支持

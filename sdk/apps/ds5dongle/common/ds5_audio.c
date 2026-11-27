@@ -44,7 +44,7 @@ static u8 spk_tail;
 
 
 /* 高频诊断日志：会占用串口数毫秒并造成 30ms 音频空档，release 必须关闭 */
-#define AUDIO_VERBOSE_LOG 0      /* 诊断日志：会让音频出现 30ms 空档，release 必须 0 */
+#define AUDIO_VERBOSE_LOG 0      /* 诊断日志：会造成 30ms 音频空档，默认 0；排查时改 1 */
 
 /* 杰理 SRC 驱动引用的全局配置：完整 SDK 由 sdk/audio/log_config/lib_media_config.c
    提供，本工程没有编译该文件。数值是驱动内部输入缓冲的每通道帧数。*/
