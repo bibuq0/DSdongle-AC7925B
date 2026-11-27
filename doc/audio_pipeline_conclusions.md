@@ -76,3 +76,22 @@ AUDIO_VERBOSE_LOG = 0、UART_CMD_HB_LOG = 0
 | 1ch 编码（无耳麦） | `enc avg` 3.4 → **1.7–2.3 ms** |
 | 0x39 后不再逐包补发 0x31 | 省约 3.7 KB/s BT 流量，音量/灯效不受影响 |
 | 音频运行期串口打印 | **必然造成 30 ms 空档** → release 必须关（`AUDIO_VERBOSE_LOG=0`、`UART_CMD_HB_LOG=0`、`BT_TX_LAT_LOG=0`） |
+
+## 7. "同样 100 比 BL616 更响"的根因：NoiseCancelEnable（2026-11-27）
+
+**根因：我们在 0x31 的 AudioControl 段里多开了 `NoiseCancelEnable`(bit3)。**
+
+| | AudioControl 字节 | 结果 |
+|---|---|---|
+| 我们（改前） | `AllowAudioControl=1` 且 `NoiseCancelEnable=1` | 手柄 DSP 走降噪处理通路，扬声器输出被额外提升 → 同档位更响 |
+| BL616 | `AllowAudioControl=1`，AudioControl 字节整字节 **0** | 直通通路，音量即标准 100 |
+| 我们（改后） | `NoiseCancelEnable=0` | 与 BL616 听感一致 ✅ |
+
+排查中已逐项排除：编码带宽（FULLBAND/SWB 对比）、`SpeakerCompPreGain`（0 与 1 对比）、
+扬声器/耳机通路标签（强制 0xD3 对比）、重采样滤波器直流增益（实测 1.000）、下混增益（与 BL616 同 `(L+R)>>1`）。
+
+**教训：**
+- 音量不要用百分比缩放去"修"：DS5 音量字节非线性（有效区间 0x3D–0x64），除以 2 会掉进很陡的低段
+  （实测"拉满反而很小"），正确做法是对齐开关位。
+- `AudioControl` 子开关（MicSelect/EchoCancel/NoiseCancel/InputPath/OutputPath）**默认应保持 0**，
+  与 BL616 一致；只有确知需要时才打开。
