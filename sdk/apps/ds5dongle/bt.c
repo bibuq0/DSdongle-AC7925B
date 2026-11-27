@@ -82,6 +82,7 @@ typedef struct
 {
     u8 data[640];
     size_t len;
+    u32 ts_ms;      /* 入队时间，用于测量 0x39 从入队到真正发出的延迟 */
 } interrupt_element;
 
 typedef struct
@@ -325,6 +326,22 @@ static void bt_l2cap_handle_credits(const u8 *packet, u16 size)
             int status = l2cap_send(local_cid, pkt.data, (u16)pkt.len);
             if (status == 0)
             {
+                /* 测量音频报告在 BT 队列里的滞留时间：若偶发 >25ms，
+                 * 说明"停顿+爆音"来自 BT 发送链路而不是编码。*/
+                u32 dt = sys_timer_get_ms() - pkt.ts_ms;
+                static u32 s_lat_max, s_lat_n, s_lat_cnt;
+                if (dt > s_lat_max) {
+                    s_lat_max = dt;
+                }
+                if (dt >= 25) {
+                    s_lat_cnt++;
+                    log_error("bt tx latency %ums (count=%u)", (unsigned)dt, (unsigned)s_lat_cnt);
+                }
+                if (++s_lat_n >= 500) {
+                    log_info("bt tx latency max=%ums n=%u", (unsigned)s_lat_max, (unsigned)s_lat_n);
+                    s_lat_n = 0;
+                    s_lat_max = 0;
+                }
                 queue_pop(&interrupt_queue, NULL);
                 sent = true;
             } else
@@ -702,6 +719,7 @@ void bt_hid_interrupt_send(const u8 *data, u16 size)
     memcpy(pkt.data + 1, data, size);
     fill_output_report_checksum(pkt.data + 1, size);
     pkt.len = 1 + size;
+    pkt.ts_ms = sys_timer_get_ms();
     if (!queue_push(&interrupt_queue,&pkt))
     {
         log_error("bt_hid_interrupt_send queue push failed");
