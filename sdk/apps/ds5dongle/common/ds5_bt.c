@@ -22,6 +22,7 @@
 #define DS5_MIC_OPUS_SIZE   71
 #include "gip_audio.h"
 #include "crc.h"
+#include "ds5_usb.h"
 
 extern u8 ds5_usb_gip_mode;
 
@@ -124,7 +125,8 @@ void ds5_hid_input_report(const u8* packet, u16 size)
         /* GIP persona：把 DS5 输入喂给 GIP 编码器（state 从 LX 开始，与 DS5 负载同偏移） */
         gip_set_input(packet + 3, 63);
     } else {
-        ds5_report_state_update(packet + 3,63);
+        ds5_report_state_update(packet + 3, 63);
+        ds5_usb_input_dirty();       /* 有新输入：允许 HID 上报任务发送 */
     }
 }
 

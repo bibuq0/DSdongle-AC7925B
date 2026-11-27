@@ -20,6 +20,15 @@ static u8 state_data[64];
 static bool task_created = false;
 static OS_SEM hid_tx_sem;
 
+/* 输入上报"有新数据才发"：controller 每次上报输入时置位，
+ * 任务发送后清零。避免按主机轮询(1ms)重复发送同一帧状态。*/
+static volatile u8 s_input_dirty;
+
+void ds5_usb_input_dirty(void)
+{
+    s_input_dirty = 1;
+}
+
 void ds5_usb_tx_done(void)
 {
     os_sem_post(&hid_tx_sem);
@@ -34,6 +43,13 @@ static void ds5_hid_report_task(void* priv)
             os_sem_pend(&hid_tx_sem, 1); // 发送完成时唤醒，超时后重查配置/端点状态
             continue;
         }
+        /* 只有 controller 送来新输入时才上报（P1-5，对齐 BL616 的“收到即发”） */
+        if (!s_input_dirty)
+        {
+            os_sem_pend(&hid_tx_sem, 1);
+            continue;
+        }
+        s_input_dirty = 0;
         ds5_report_state_copy(state_data + 1, 63);
 
         u32 len = custom_hid_tx_data(1, state_data, sizeof(state_data));

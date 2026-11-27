@@ -11,4 +11,6 @@ void ds5_usb_get_report(u8 *buf, u32 len);
 void ds5_usb_set_report(u8 *buf, u32 len);
 void ds5_usb_interrupt(u8 *buf, u32 len);
 
+void ds5_usb_input_dirty(void);   /* 收到新输入时调用：置“有新数据”标志 */
+
 #endif //SDK_DS5_USB_H
