@@ -281,9 +281,6 @@ void ds5_report_state_update(const u8* data, u8 len);
 u8 ds5_report_state_copy(u8* dst, u8 len);
 void ds5_report_state_reset();
 void ds5_report_send_state(const SetStateData* state);
-void ds5_report_send_haptics(const s8* data);
-void ds5_report_send_speaker_haptics(const u8* speaker,const s8* haptics);
-void ds5_report_send_state_speaker_haptics(const u8* speaker,const s8* haptics);
 void ds5_report_send_double_speaker_haptics(const u8* speaker, const u8* speaker2,const s8* haptics, const s8* haptics2);
 
 /* 耳麦插拔状态（影响 0x39 里扬声器块用 0xD6 还是 0xD3） */

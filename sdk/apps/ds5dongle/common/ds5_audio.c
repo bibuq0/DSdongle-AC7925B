@@ -35,7 +35,9 @@
 #define SPK_TAIL_CYCLES 3    /* 关闭后补发的静音周期（与 BL616 一致）*/
 static u8 spk_tail;
 
-#define HAPTICS_GAIN 2.0f
+#ifndef HAPTICS_GAIN
+#define HAPTICS_GAIN 2.0f   /* 触觉增益：手柄震动强度，1.0=原始，2.0=默认 */
+#endif
 
 #define PACKET_MODE 2
 
@@ -203,21 +205,13 @@ static void ds5_bt_audio_send()
     haptics_slot[1].fresh = false;
     speaker_slot[0].fresh = false;
     speaker_slot[1].fresh = false;
-    switch (PACKET_MODE) {
-        case 1: {
-            ds5_report_send_state_speaker_haptics(speaker_slot[1].data, haptics_slot[1].data);
-            break;
-        }
-        case 2: {
-            ds5_report_send_double_speaker_haptics(
-                speaker_slot[0].data,
-                speaker_slot[1].data,
-                haptics_slot[0].data,
-                haptics_slot[1].data
-                );
-            break;
-        }
-    }
+    /* 只用 0x39 双帧音频（PACKET_MODE 2），0x35/0x36 已删除 */
+    ds5_report_send_double_speaker_haptics(
+        speaker_slot[0].data,
+        speaker_slot[1].data,
+        haptics_slot[0].data,
+        haptics_slot[1].data
+        );
 }
 
 /* 硬件 SRC 的输出回调：在调用 src_base_write / src_base_push_data_out 的任务
@@ -472,13 +466,7 @@ static void ds5_audio_opus_task(void* priv)
                 memset(opus_data + encoded_len, 0, SPEAKER_OPUS_SIZE - encoded_len);
             }
         }
-        if (PACKET_MODE == 1)
         {
-            memcpy(speaker_slot[1].data,opus_data,SPEAKER_OPUS_SIZE);
-            speaker_slot[1].fresh = true;
-            ds5_bt_audio_send();
-        }
-        if (PACKET_MODE == 2){
             if (!speaker_slot[0].fresh) {
                 memcpy(speaker_slot[0].data,opus_data,SPEAKER_OPUS_SIZE);
                 speaker_slot[0].fresh = true;
