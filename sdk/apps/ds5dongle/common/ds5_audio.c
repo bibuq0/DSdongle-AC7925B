@@ -64,7 +64,7 @@ static u32 haptics_src_out_cnt;
 /* ---- 扬声器 512 -> 480 多相 sinc 重采样（与 BL616 参考实现一致） ----
  * 主机侧 48kHz，每 512 帧(10.67ms)累加一次，重采样成 480 帧(10ms)一帧 Opus。
  * 系数为离线计算的 q15 定点，运行时只有 int32 乘加，无需浮点库。*/
-#define SPK_RESAMPLE     0      /* 1 = 512->480 重采样（BL616 做法）；0 = 1:1 直通（实时） */
+#define SPK_RESAMPLE     1      /* 1 = 512->480 重采样（BL616 做法，必须有）；0 = 仅用于实验 */
 #if SPK_RESAMPLE
 #define SPK_IN_FRAMES    512
 #else
@@ -166,6 +166,30 @@ void ds5_audio_rx(u8* data, u32 size)
 
 static void ds5_bt_audio_send()
 {
+    /* 发送间隔统计：手柄侧真正关心的是"相邻两个 0x39 的间隔"。
+     * 正常约 21.3ms；若出现 >=26ms，就是可听的空档（停顿）。*/
+    {
+        static u32 last_ms, gap_max, gap_n, gap_cnt;
+        u32 now = sys_timer_get_ms();
+        if (last_ms) {
+            u32 gap = now - last_ms;
+            if (gap > gap_max) {
+                gap_max = gap;
+            }
+            if (gap >= 26) {
+                gap_cnt++;
+                log_error("39 gap %ums (count=%u)", (unsigned)gap, (unsigned)gap_cnt);
+            }
+            if (++gap_n >= 500) {
+                log_info("39 gap max=%ums n=%u", (unsigned)gap_max, (unsigned)gap_n);
+                gap_n = 0;
+                gap_max = 0;
+            }
+        }
+        last_ms = now;
+    }
+
+
     if (!haptics_slot[1].fresh || !speaker_slot[1].fresh)
     {
         return;
