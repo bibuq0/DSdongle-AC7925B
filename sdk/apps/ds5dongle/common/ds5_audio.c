@@ -505,7 +505,7 @@ void ds5_audio_init(void)
     opus_encoder_ctl(opus_enc,OPUS_SET_EXPERT_FRAME_DURATION(OPUS_FRAMESIZE_10_MS));
     opus_encoder_ctl(opus_enc,OPUS_SET_BITRATE(160000));                          /* 160kbps（VBR 目标码率） */
     opus_encoder_ctl(opus_enc,OPUS_SET_VBR(1));                             /* VBR，同 BL616；不足 200 字节补零 */
-    opus_encoder_ctl(opus_enc,OPUS_SET_COMPLEXITY(5));  /* 320MHz 下实测安全，用于压制全带宽量化嘶声 */
+    opus_encoder_ctl(opus_enc,OPUS_SET_COMPLEXITY(3));  /* 5 时偶发 max=20ms（被抢占掉期）-> 降到 3 留余量 */
     opus_encoder_ctl(opus_enc,OPUS_SET_PREDICTION_DISABLED(1));  /* BL616 原值 */
     opus_encoder_ctl(opus_enc,OPUS_SET_MAX_BANDWIDTH(OPUS_BANDWIDTH_FULLBAND)); /* 全带宽，不做 24kHz 限制 */
 
