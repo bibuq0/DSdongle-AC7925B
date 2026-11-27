@@ -39,7 +39,7 @@
 static u8 spk_tail;
 
 #ifndef HAPTICS_GAIN
-#define HAPTICS_GAIN 2.0f   /* 触觉增益：手柄震动强度，1.0=原始，2.0=默认 */
+#define HAPTICS_GAIN 1.0f   /* 触觉增益：对齐 BL616 CFG_DEFAULT_HAPTICS_GAIN=1.0 */
 #endif
 
 #define PACKET_MODE 2
