@@ -48,3 +48,31 @@ AUDIO_VERBOSE_LOG = 0、UART_CMD_HB_LOG = 0
 结论：属于 DS5 BT 音频通路的固有底噪，不是数据通路 bug。
 若需要"暂停即静音"，可做**空闲静音**：连续 N 个周期检测到数字静音时临时把
 `VolumeSpeaker` 置 0（或有声时恢复），代价是恢复播放时可能有极短淡入。当前不做。
+
+## 6. 音量 / 静音 / USB 枚举门控（2026-11-27 收尾）
+
+### 6.1 USB 枚举门控（对齐 BL616）
+- 不再开机即枚举：只在手柄连上（收到 0x31 控制报文 `0x20`）后 `usb_start()`；
+- 手柄断开后**延迟 10 s** 才 `usb_pause()`，期间重连则取消（BL616 `USB_DEFERRED_DISC_US`）；
+- 枚举后**吞掉主机前 5 个初始输出帧**（`DS5_STEALTH_FRAMES`），避免 Windows/Steam 的初始
+  LED/音量覆盖我们的 primer（BL616 `stealth_hold_output`）。
+
+### 6.2 音量
+- 映射：自适应主机两种格式（0–100 百分比 / 1–256 dB），dB 按 **dB+100** 换算、上限 127
+  （对齐 BL616 `usbd_audio_set_volume`）；
+- 默认音量 `DS5_DEFAULT_SPK_VOL = 100`（对齐 BL616 `CFG_DEFAULT_SPEAKER_VOLUME`）；
+- **primer 必须带音量**：连接时下发一次，`USB_AUDIO_PLAY_OPEN` 时再下发一次。
+  只发连接那一次不够——手柄可能保留旧固件写入的 0，表现为"开流无声、动一下滑块才有声"。
+- 麦克风：`AllowMicVolume = 0`，增益/降噪交还手柄（BL616 同样不覆写）。
+
+### 6.3 静音
+- SDK `uac.c` 增加弱回调 `uac_mute_event_cb(usb_id, mute)`，应用侧实现
+  `ds5_state_set_mute()`，下发 `MuteControl`（`AllowAudioMute` + `SpeakerMute`/`HeadphoneMute`）；
+- 实测：Windows 静音 → 手柄立刻静音，取消恢复。
+
+### 6.4 已确认的实测结论
+| 项 | 结果 |
+|---|---|
+| 1ch 编码（无耳麦） | `enc avg` 3.4 → **1.7–2.3 ms** |
+| 0x39 后不再逐包补发 0x31 | 省约 3.7 KB/s BT 流量，音量/灯效不受影响 |
+| 音频运行期串口打印 | **必然造成 30 ms 空档** → release 必须关（`AUDIO_VERBOSE_LOG=0`、`UART_CMD_HB_LOG=0`、`BT_TX_LAT_LOG=0`） |
