@@ -183,6 +183,9 @@ static void gip_us_cb(void *priv)
 {
     (void)priv;
     gip_input_send_now();
+    /* 震动也在这里下发：2ms 为一格，延迟 <=2ms（等效 BL616 的事件驱动）。
+     * 音频已直发 L2CAP，不再与震动抢共用队列，因此可以放心提高频率。*/
+    gip_rumble_flush(sys_timer_get_ms());
 }
 
 static void gip_tick_cb(void *priv)
@@ -194,8 +197,7 @@ static void gip_tick_cb(void *priv)
     /* alt1 打开后补发麦克风 ISO IN 首包（此任务上下文写显式缓冲是安全的） */
     gip_audio_prime();
 
-    /* GIP 震动合并下发（限速 10ms，避免打满 BT 发送队列） */
-    gip_rumble_flush(now);
+    /* 震动已改到 2ms 微秒定时器里下发（见 gip_us_cb），此处不再处理 */
 
     /* 手柄对 0x32 开麦报文可能要求周期性重发：音频流活跃时每秒发一次 */
     if (gip_audio_alt1_active()) {
