@@ -139,7 +139,7 @@ static void gip_tick_cb(void *priv)
     gip_tick(now);
 
     /* GIP 输入流：协议层只负责编码，发包由调用方做（125Hz，与 XInput 一致） */
-    if (gip_is_ready() && !gip_control_pending() && (now - gip_input_ms) >= 8) {
+    if (gip_is_ready() && !gip_control_pending() && (now - gip_input_ms) >= 1) {
         u8 pkt[64];
         u16 n;
 
@@ -276,7 +276,7 @@ void usb_start(const usb_dev usbfd, u32 class)
         gip_log_ms = 0;
         gip_input_ms = 0;
         if (!gip_tick_timer) {
-            gip_tick_timer = sys_timer_add(NULL, gip_tick_cb, 5);
+            gip_tick_timer = sys_timer_add(NULL, gip_tick_cb, 1);   /* 1ms 轮询，对齐 BL616 GIP */
         }
     } else if (class == 0) {
         class = USB_DEVICE_CLASS_CONFIG_2_0;
