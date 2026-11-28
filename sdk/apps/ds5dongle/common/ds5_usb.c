@@ -38,10 +38,21 @@ static volatile u8 s_input_dirty;
 
 static volatile u8 s_rate_mode = DS5_POLL_RATE_MODE;
 
+/* 节拍统一用 1ms 定时器 + 分频：sys_timer 的周期本身有抖动（实测 4ms 会跑成 ~3.3ms，
+ * 于是 250Hz 变成 300Hz），固定 1ms 再按 4/2/1 分频可以把抖动平均掉。*/
+static volatile u32 hid_tick_cnt;
+
 static void hid_rate_tick_cb(void *priv)
 {
     (void)priv;
-    os_sem_post(&hid_tick_sem);
+    hid_tick_cnt++;
+    if (s_rate_mode == DS5_RATE_REALTIME) {
+        return;                     /* 实时档不用节拍 */
+    }
+    u32 div = (s_rate_mode == 0) ? 4 : ((s_rate_mode == 1) ? 2 : 1);
+    if ((hid_tick_cnt % div) == 0) {
+        os_sem_post(&hid_tick_sem);
+    }
 }
 
 static void hid_rate_timer_stop(void)
@@ -55,12 +66,11 @@ static void hid_rate_timer_stop(void)
 static void hid_rate_timer_start(u8 mode)
 {
     hid_rate_timer_stop();
+    hid_tick_cnt = 0;
     if (mode == DS5_RATE_REALTIME) {
         return;                     /* 实时档不需要节拍 */
     }
-    /* 250Hz=4ms, 500Hz=2ms, 1000Hz=1ms */
-    u32 period_ms = (mode == 0) ? 4 : ((mode == 1) ? 2 : 1);
-    s_rate_timer = sys_timer_add(NULL, hid_rate_tick_cb, period_ms);
+    s_rate_timer = sys_timer_add(NULL, hid_rate_tick_cb, 1);   /* 固定 1ms，分频在回调里 */
 }
 
 void ds5_usb_set_poll_rate(u8 mode)
