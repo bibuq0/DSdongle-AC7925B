@@ -20,7 +20,6 @@ static u8 state_data[64];
 
 static bool task_created = false;
 static OS_SEM hid_tx_sem;
-static OS_SEM hid_wake_sem;      /* 1ms 定时器唤醒 HID 任务（任务上下文投递，安全）*/
 static u16 s_rate_timer;
 
 /* 输入上报"有新数据才发"（仅实时档位用）：controller 每次上报输入时置位 */
@@ -115,21 +114,6 @@ static void hid_sof_rate_log(void *priv)
     }
 }
 
-static void hid_wake_cb(void *priv)
-{
-    (void)priv;
-    os_sem_post(&hid_wake_sem);     /* 定时器任务上下文，可安全 post */
-}
-
-static u16 hid_wake_timer;
-
-static void hid_wake_timer_start(void)
-{
-    if (!hid_wake_timer) {
-        hid_wake_timer = sys_timer_add(NULL, hid_wake_cb, 1);
-    }
-}
-
 static void hid_rate_timer_stop(void)
 {
     if (s_rate_timer) {
@@ -193,7 +177,7 @@ static void ds5_hid_report_task(void* priv)
             /* 实时档：手柄上来一帧就上报一帧 */
             if (!s_input_dirty)
             {
-                os_sem_pend(&hid_wake_sem, 1);
+                delay_us(200);
                 continue;
             }
             s_input_dirty = 0;
@@ -204,7 +188,7 @@ static void ds5_hid_report_task(void* priv)
              * 200us 轮询一次，对 1kHz 档也有足够分辨率。*/
             if (hid_tick_evt == tick_seen)
             {
-                os_sem_pend(&hid_wake_sem, 1);
+                delay_us(200);
                 continue;
             }
             tick_seen = hid_tick_evt;
@@ -292,7 +276,6 @@ void ds5_usb_init()
         return;
     }
     os_sem_create(&hid_tx_sem, 0);
-    os_sem_create(&hid_wake_sem, 0);
     int err = task_create(ds5_hid_report_task, NULL, "hid_report");
     if (err)
     {
@@ -300,7 +283,6 @@ void ds5_usb_init()
         return;
     }
     task_created = true;
-    hid_wake_timer_start();              /* 1ms 唤醒定时器 */
     hid_interval_apply(s_rate_mode);     /* 默认档的端点 bInterval */
     hid_rate_timer_start(s_rate_mode);   /* 固定档位：启动节拍定时器 */
     log_info("hid_report task created (rate mode %u)", (unsigned)s_rate_mode);
