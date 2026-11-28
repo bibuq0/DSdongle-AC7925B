@@ -81,3 +81,55 @@ RETS=0x180286a6  RETI=0x1802871e   (均在 SDK 库内，非应用代码)
 - 我们参考的 SDK 实现：`sdk/apps/common/usb/device/uac2.c` 的 `open_mic()` / `mic_transfer()`
 - 端点号定义：`sdk/apps/common/usb/usb_std_class_def.h`（`MIC_ISO_EP_IN 3`、`SPK_ISO_EP_OUT 3`）
 - 端点缓冲分配：`sdk/apps/common/usb/usb_config.c` 的 `usb_alloc_ep_dmabuffer()` / `usb_get_ep_buffer()`
+
+## 8. 结论（已解决，2026-11-29）
+
+两个独立问题叠在一起，都已定位：
+
+### 8.1 `usb_g_iso_write()` div0 的根因：端点参数不能带 DIR 位
+
+```c
+usb_g_iso_write(usb_id, 0x83, buf, len);      /* ✗ 越界：0x83 被当数组下标 */
+usb_g_iso_write(usb_id, 0x83 & 0x0F, buf, len); /* ✓ 与 SDK 的 MIC_ISO_EP_IN(3) 一致 */
+```
+
+SDK 里 `uac.c` / `uvc.c` 调用该函数时传的都是**纯端点号**（`MIC_ISO_EP_IN=3`、
+`UVC_STREAM_EP_IN=4`），而我们传了带 DIR 位的 `0x83`，库内用它索引外设端点数
+组越界读到 0 作为除数 → `div0_err`。
+
+> `usb_g_ep_config()` / `usb_enable_ep()` / `usb_g_set_intr_hander()` 则要求**带 DIR 位**
+> （`EP | USB_DIR_IN`），两者约定不同，容易踩坑。
+
+完整的 ISO IN 打开序列（照 `uac1.c` 的 `open_mic()`）：
+
+```c
+usb_enable_ep(usb_id, EP);
+buf = usb_alloc_ep_dmabuffer(usb_id, EP | USB_DIR_IN, MAXP);
+usb_g_set_intr_hander(usb_id, EP | USB_DIR_IN, on_tx_done);
+usb_g_ep_config(usb_id, EP | USB_DIR_IN, USB_ENDPOINT_XFER_ISOC, 1, buf, MAXP);
+/* 首包 kick：填好 buf 后 */
+usb_g_iso_write(usb_id, EP & 0x0F, NULL, MAXP);   /* 传 NULL = 数据已在端点缓冲 */
+```
+
+### 8.2 麦克风只推 2 秒就停：`0x39` 音频头的麦克风位
+
+真正的开麦开关在 **0x39 音频控制头**，不是 `0x32`：
+
+```c
+pkt[4] = mic_enabled ? 0x7F : 0x7E;   /* BL616 audio.c send_audio_report() 同 */
+```
+
+GIP 模式没有 UAC 事件，之前只发了 `0x32` 而没置这个位，于是**只要扬声器出声，
+每个 0x39 都在告诉手柄"麦克风关闭"**，手柄推约 2 秒就停。
+
+修法：`gip_audio_set_alt(alt=1)` 里同时 `ds5_report_set_mic_enabled(1)` +
+`ds5_bt_mic_status(1)`；`alt=0` 反之。
+
+### 8.3 验证数据（debug 版日志）
+
+```
+[DS5_BT]MIC frames=100 len=71          每秒一行，持续
+GIP st ... mic=+2010/2s  micunder=+10/2s   （欠载 <1%）
+```
+
+Windows 录音：人声清晰、电平持续跳动。

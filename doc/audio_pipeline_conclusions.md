@@ -399,3 +399,13 @@ BL616 同类操作约 1 秒。切换功能本身正常，仅观感/等待时间�
 
 > 后续若要继续，只能走 SDK 内部（拿 ACL 句柄后调 `lmp_hci_disconnect(handle, 0x13)`），
 > 需要逆向 btstack 内部结构，风险与收益不匹配，暂不进行。
+
+### 11.14 GIP 模式麦克风上行（已解决）
+
+| 问题 | 根因 | 修法 |
+|---|---|---|
+| 一调 `usb_g_iso_write()` 就 div0 复位 | ep 参数传了 `0x83`（带 DIR 位），库内当数组下标越界 | 改传 `0x83 & 0x0F = 3`（与 SDK `MIC_ISO_EP_IN` 一致） |
+| 麦克风只推约 2 秒即停 | `0x39` 音频头 `pkt[4]` 固定 0x7E（关麦）；GIP 无 UAC 事件去置位 | `gip_audio_set_alt(1)` 调 `ds5_report_set_mic_enabled(1)`（0x7F）+ `ds5_bt_mic_status(1)` |
+| 噪音 | 48k→24k 用 2 点盒式平均，抗混叠太弱 | 改 5 抽头 FIR `[1,3,4,3,1]/12` |
+
+验证：`MIC frames=100 len=71` 每秒持续；`micunder` <1%；Windows 录音人声清晰。
