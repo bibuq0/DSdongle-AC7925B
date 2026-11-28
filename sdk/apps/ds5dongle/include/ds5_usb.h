@@ -15,4 +15,7 @@ void ds5_usb_input_dirty(void);   /* 收到新输入时调用：置“有新数�
 
 void ds5_usb_stealth_reset(void);   /* USB 枚举后重新开始“吞初始帧”*/
 
+/* 回报率档位：0=250Hz 1=500Hz 2=1000Hz 3=实时(跟随手柄 BT 上报) */
+void ds5_usb_set_poll_rate(u8 mode);
+
 #endif //SDK_DS5_USB_H

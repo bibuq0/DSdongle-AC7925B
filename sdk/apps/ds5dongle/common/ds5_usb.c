@@ -19,14 +19,66 @@ static u8 state_data[64];
 
 static bool task_created = false;
 static OS_SEM hid_tx_sem;
+static OS_SEM hid_tick_sem;      /* 固定回报率档位的节拍信号 */
+static u16 s_rate_timer;
 
-/* 输入上报"有新数据才发"：controller 每次上报输入时置位，
- * 任务发送后清零。避免按主机轮询(1ms)重复发送同一帧状态。*/
+/* 输入上报"有新数据才发"（仅实时档位用）：controller 每次上报输入时置位 */
 static volatile u8 s_input_dirty;
+
+/* 回报率档位（对标 BL616 的 polling rate 三档 + 实时档）
+ *   0 = 250 Hz（默认，BL616 CFG_DEFAULT_POLLING_RATE_MODE=0）
+ *   1 = 500 Hz
+ *   2 = 1000 Hz
+ *   3 = 实时：手柄蓝牙上报多少就上报多少 */
+#ifndef DS5_POLL_RATE_MODE
+#define DS5_POLL_RATE_MODE 0
+#endif
+
+#define DS5_RATE_REALTIME 3
+
+static volatile u8 s_rate_mode = DS5_POLL_RATE_MODE;
+
+static void hid_rate_tick_cb(void *priv)
+{
+    (void)priv;
+    os_sem_post(&hid_tick_sem);
+}
+
+static void hid_rate_timer_stop(void)
+{
+    if (s_rate_timer) {
+        sys_timer_del(s_rate_timer);
+        s_rate_timer = 0;
+    }
+}
+
+static void hid_rate_timer_start(u8 mode)
+{
+    hid_rate_timer_stop();
+    if (mode == DS5_RATE_REALTIME) {
+        return;                     /* 实时档不需要节拍 */
+    }
+    /* 250Hz=4ms, 500Hz=2ms, 1000Hz=1ms */
+    u32 period_ms = (mode == 0) ? 4 : ((mode == 1) ? 2 : 1);
+    s_rate_timer = sys_timer_add(NULL, hid_rate_tick_cb, period_ms);
+}
+
+void ds5_usb_set_poll_rate(u8 mode)
+{
+    if (mode > DS5_RATE_REALTIME) {
+        mode = 0;
+    }
+    s_rate_mode = mode;
+    hid_rate_timer_start(mode);
+    log_info("HID poll rate mode=%u", (unsigned)mode);
+}
 
 void ds5_usb_input_dirty(void)
 {
     s_input_dirty = 1;
+    if (s_rate_mode == DS5_RATE_REALTIME) {
+        os_sem_post(&hid_tick_sem);     /* 实时档：有新输入立即唤醒 */
+    }
 }
 
 void ds5_usb_tx_done(void)
@@ -43,13 +95,23 @@ static void ds5_hid_report_task(void* priv)
             os_sem_pend(&hid_tx_sem, 1); // 发送完成时唤醒，超时后重查配置/端点状态
             continue;
         }
-        /* 只有 controller 送来新输入时才上报（P1-5，对齐 BL616 的“收到即发”） */
-        if (!s_input_dirty)
+
+        if (s_rate_mode == DS5_RATE_REALTIME)
         {
-            os_sem_pend(&hid_tx_sem, 1);
-            continue;
+            /* 实时档：手柄上来一帧就上报一帧 */
+            os_sem_pend(&hid_tick_sem, 1);
+            if (!s_input_dirty)
+            {
+                continue;
+            }
+            s_input_dirty = 0;
         }
-        s_input_dirty = 0;
+        else
+        {
+            /* 固定档：按节拍重复上报缓存状态（BL616 的做法，主机侧回报率由这里决定） */
+            os_sem_pend(&hid_tick_sem, 1);
+        }
+
         ds5_report_state_copy(state_data + 1, 63);
 
         u32 len = custom_hid_tx_data(1, state_data, sizeof(state_data));
@@ -116,6 +178,7 @@ void ds5_usb_init()
         return;
     }
     os_sem_create(&hid_tx_sem, 0);
+    os_sem_create(&hid_tick_sem, 0);
     int err = task_create(ds5_hid_report_task, NULL, "hid_report");
     if (err)
     {
@@ -123,5 +186,6 @@ void ds5_usb_init()
         return;
     }
     task_created = true;
-    log_info("hid_report task created");
+    hid_rate_timer_start(s_rate_mode);   /* 固定档位：启动节拍定时器 */
+    log_info("hid_report task created (rate mode %u)", (unsigned)s_rate_mode);
 }

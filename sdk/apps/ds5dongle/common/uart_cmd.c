@@ -14,6 +14,7 @@
 
 #define UART_CMD_HB_LOG     0    /* 心跳日志同样会打断音频，默认 0 */
 #include "debug.h"
+#include "ds5_usb.h"
 
 extern void go_mask_usb_updata(void);
 
@@ -42,6 +43,12 @@ static void cmd_usb_start(void)
 {
     usb_start(1,0);
 }
+
+/* 回报率档位：1=250Hz 2=500Hz 3=1000Hz 4=实时(跟随手柄 BT 上报) */
+static void cmd_rate_250(void)  { ds5_usb_set_poll_rate(0); }
+static void cmd_rate_500(void)  { ds5_usb_set_poll_rate(1); }
+static void cmd_rate_1000(void) { ds5_usb_set_poll_rate(2); }
+static void cmd_rate_real(void) { ds5_usb_set_poll_rate(3); }
 
 static void uart_cmd_post(void (*callback)(void))
 {
@@ -72,6 +79,22 @@ static void uart_cmd_rx_callback(u8 *packet, u32 size)
         case 'I':
             uart_cmd_cnt++;
             uart_cmd_post(bt_start_inquiry);
+            break;
+        case '1':   /* 250 Hz */
+            uart_cmd_cnt++;
+            uart_cmd_post(cmd_rate_250);
+            break;
+        case '2':   /* 500 Hz */
+            uart_cmd_cnt++;
+            uart_cmd_post(cmd_rate_500);
+            break;
+        case '3':   /* 1000 Hz */
+            uart_cmd_cnt++;
+            uart_cmd_post(cmd_rate_1000);
+            break;
+        case '4':   /* 实时 */
+            uart_cmd_cnt++;
+            uart_cmd_post(cmd_rate_real);
             break;
         default:
             log_info("RX unknown 0x%02x", (unsigned)packet[i]);
