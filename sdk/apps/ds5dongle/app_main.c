@@ -33,6 +33,8 @@ const struct task_info task_info_table[] = {
     {"audio_src",           12,     1024,        0, NULL, 2 },
     {"audio_opus",          11,     10240,        0, NULL, 2 },   /* 回退：编码若高于 audio_src 会把 USB 收数饿死（in 47712->38600 fr/s） */
     {"mic_proc",            10,     4096,        0, NULL, 2 },
+    /* GIP 输入上报：任务必须在表里登记，否则 task_create 静默失败 */
+    {"gip_input",            9,      512,        0, NULL, 1 },
 
     {0, 0, 0, 0, 0},
 };

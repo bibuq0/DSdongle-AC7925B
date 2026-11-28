@@ -39,6 +39,7 @@ extern u32 usb_ds5_power_init;
 
 /* ------------------------- GIP 协议桥接 ------------------------- */
 static u16 gip_tick_timer;
+static u8 gip_input_task_created;
 static u8 gip_configured;
 static u32 gip_start_ms;
 static u32 gip_log_ms;
@@ -98,6 +99,46 @@ static void gip_rumble_flush(u32 now_ms)
     ds5_report_send_state(&st);
 }
 
+/* GIP 输入发送：必须任务上下文调用（中断里发会破坏 ISO OUT 音频）。*/
+static void gip_input_send_now(void)
+{
+    u8 pkt[64];
+    u16 n;
+
+    if (!gip_is_ready() || gip_control_pending() || !custom_hid_get_ready(1)) {
+        return;
+    }
+    n = gip_get_input_packet(pkt);
+    if (!n) {
+        return;
+    }
+    gip_in_try++;
+    if (gip_send_cb(pkt, n)) {
+        gip_in_ok++;
+    } else {
+        gip_in_fail++;
+    }
+}
+
+/* GIP 输入上报任务：2ms 一帧 = 500Hz（GIP 驱动上限）。
+ * 注意：任务名必须在 app_main.c 的 task_info_table 里登记，否则 task_create 静默失败。*/
+#define GIP_INPUT_PERIOD_MS 2
+
+static void gip_input_task(void *priv)
+{
+    (void)priv;
+    while (1) {
+        static u32 last_ms;
+        u32 now = sys_timer_get_ms();
+
+        if (!last_ms || (u32)(now - last_ms) >= GIP_INPUT_PERIOD_MS) {
+            last_ms = now;
+            gip_input_send_now();
+        }
+        delay_us(500);
+    }
+}
+
 static void gip_tick_cb(void *priv)
 {
     u32 now = sys_timer_get_ms();
@@ -140,7 +181,7 @@ static void gip_tick_cb(void *priv)
     gip_tick(now);
 
     /* GIP 输入流：协议层只负责编码，发包由调用方做（125Hz，与 XInput 一致） */
-    if (gip_is_ready() && !gip_control_pending() && (now - gip_input_ms) >= 1) {
+    if (gip_is_ready() && !gip_control_pending() && (now - gip_input_ms) >= 100) {
         u8 pkt[64];
         u16 n;
 
@@ -277,7 +318,15 @@ void usb_start(const usb_dev usbfd, u32 class)
         gip_log_ms = 0;
         gip_input_ms = 0;
         if (!gip_tick_timer) {
-            gip_tick_timer = sys_timer_add(NULL, gip_tick_cb, 1);   /* 1ms 轮询，对齐 BL616 GIP */
+            if (!gip_input_task_created) {
+            gip_input_task_created = 1;
+            if (task_create(gip_input_task, NULL, "gip_input")) {
+                log_error("gip_input task create failed");
+            } else {
+                log_info("GIP input task created (500Hz)");
+            }
+        }
+        gip_tick_timer = sys_timer_add(NULL, gip_tick_cb, 1);   /* 1ms 轮询，对齐 BL616 GIP */
         }
     } else if (class == 0) {
         class = USB_DEVICE_CLASS_CONFIG_2_0;
