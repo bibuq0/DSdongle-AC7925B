@@ -8,6 +8,8 @@
 #define LOG_INFO_ENABLE
 #define LOG_DEBUG_ENABLE
 #include "debug.h"
+#include "cpu.h"
+void ds5_mode_cfg_save(u8 mode);
 
 #include "ds5_bt.h"
 
@@ -84,6 +86,35 @@ void ds5_hid_input_report(const u8* packet, u16 size)
         }
         gip_mic_feed(packet + 4, n);
         return;
+    }
+
+    /* ---- 控制器模式切换：PS + D-pad（对齐 BL616）----
+     *   PS + 右(2) -> GIP（Xbox 兼容）
+     *   PS + 左(6) -> DS（DualSense）
+     * 存 NV 后重启生效。第一次先打印原始字节，用于确认载荷偏移。 */
+    {
+        const u8 *pl = packet + 3;          /* 载荷候选起点 */
+        u8 ps   = pl[9] & 0x01;
+        u8 dpad = pl[7] & 0x0F;
+        static u8 last_ps;
+        static u32 armed_ms;
+
+        if (ps && !last_ps) {
+            log_info("PS held: pl7=0x%02x pl9=0x%02x dpad=%u",
+                     (unsigned)pl[7], (unsigned)pl[9], (unsigned)dpad);
+        }
+        last_ps = ps;
+
+        if (ps && (dpad == 2 || dpad == 6)) {
+            u32 now = sys_timer_get_ms();
+            if (!armed_ms || (u32)(now - armed_ms) > 1500) {
+                armed_ms = now;
+                ds5_mode_cfg_save((dpad == 2) ? 1 : 0);
+                log_info("PS+dpad -> mode %s, reboot", (dpad == 2) ? "GIP" : "DS");
+                delay_ms(80);
+                cpu_reset();
+            }
+        }
     }
 
     (void)packet;

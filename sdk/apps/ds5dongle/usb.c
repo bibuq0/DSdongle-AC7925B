@@ -2,6 +2,7 @@
 // Created by awalol on 2026/9/28.
 //
 #include "app_config.h"
+#include "syscfg_id.h"
 #include "usb/device/usb_stack.h"
 #include "usb/device/custom_hid.h"
 #include "ds5_usb.h"
@@ -337,12 +338,39 @@ static int uac_mic_tx_handler(void *priv, void *data, int size)
  *             1:表示指定usb设备类宏定义
  * @return:    none
  **/
+/* ---- 控制器模式持久化（对齐 BL616：存 NV，重启生效） ---- */
+#ifndef DS5_MODE_CFG_ID
+#define DS5_MODE_CFG_ID   CFG_USER_DEFINE_BEGIN
+#endif
+#define DS5_MODE_DS     0
+#define DS5_MODE_GIP    1
+
+u8 ds5_mode_cfg_load(void)
+{
+    u8 v = 0xFF;
+    if (syscfg_read(DS5_MODE_CFG_ID, &v, 1) != 1) {
+        return DS5_MODE_DS;         /* 未写过：默认 DS */
+    }
+    return (v == DS5_MODE_GIP) ? DS5_MODE_GIP : DS5_MODE_DS;
+}
+
+void ds5_mode_cfg_save(u8 mode)
+{
+    syscfg_write(DS5_MODE_CFG_ID, &mode, 1);
+}
+
 void usb_start(const usb_dev usbfd, u32 class)
 {
     log_info("usb_start");
 #if DS5_GIP_PROBE
     ds5_usb_gip_mode = 1;
 #endif
+    /* NV 里的选择优先（PS+D-pad 组合键写入） */
+    {
+        u8 m = ds5_mode_cfg_load();
+        ds5_usb_gip_mode = (m == DS5_MODE_GIP);
+        log_info("controller mode = %s (nv)", ds5_usb_gip_mode ? "GIP" : "DS");
+    }
     if (ds5_usb_started) {
         /* 手柄连接/重连时 ds5_bt 会再调一次；USB 会话已经在跑，不能再枚举一次
          * （重复 usb_device_mode 会导致 USB 栈内部除零复位）*/
