@@ -38,19 +38,46 @@ static volatile u8 s_input_dirty;
 
 static volatile u8 s_rate_mode = DS5_POLL_RATE_MODE;
 
-/* 节拍统一用 1ms 定时器 + 分频：sys_timer 的周期本身有抖动（实测 4ms 会跑成 ~3.3ms，
- * 于是 250Hz 变成 300Hz），固定 1ms 再按 4/2/1 分频可以把抖动平均掉。*/
-static volatile u32 hid_tick_cnt;
+/* 节拍：定时器周期本身不准（标称 1ms 实测约 0.83ms，250Hz 会跑成 ~300Hz），
+ * 因此运行时先测出定时器真实频率，再用 Bresenham 累加按目标频率投递，
+ * 不依赖标称周期。*/
+static volatile u32 hid_tick_cnt;      /* 校准窗口内的回调次数 */
+static volatile u32 hid_cal_ms;        /* 校准窗口起点(ms) */
+static volatile u32 hid_tick_hz = 1000;/* 定时器实际频率，先按标称 1kHz 起步 */
+static u32 hid_acc;                    /* Bresenham 累加器 */
+
+static void hid_rate_calibrate(u32 now_ms)
+{
+    if (!hid_cal_ms) {
+        hid_cal_ms = now_ms;
+        return;
+    }
+    u32 dt = now_ms - hid_cal_ms;
+    if (dt >= 1000) {
+        hid_tick_hz = (hid_tick_cnt * 1000u) / dt;
+        if (hid_tick_hz < 100 || hid_tick_hz > 20000) {
+            hid_tick_hz = 1000;         /* 异常值兜底 */
+        }
+        hid_tick_cnt = 0;
+        hid_cal_ms = now_ms;
+    }
+}
 
 static void hid_rate_tick_cb(void *priv)
 {
     (void)priv;
+    u32 now_ms = sys_timer_get_ms();
     hid_tick_cnt++;
+    hid_rate_calibrate(now_ms);
+
     if (s_rate_mode == DS5_RATE_REALTIME) {
-        return;                     /* 实时档不用节拍 */
+        return;                         /* 实时档不用节拍 */
     }
-    u32 div = (s_rate_mode == 0) ? 4 : ((s_rate_mode == 1) ? 2 : 1);
-    if ((hid_tick_cnt % div) == 0) {
+
+    u32 rate = (s_rate_mode == 0) ? 250u : ((s_rate_mode == 1) ? 500u : 1000u);
+    hid_acc += rate;
+    if (hid_acc >= hid_tick_hz) {
+        hid_acc -= hid_tick_hz;
         os_sem_post(&hid_tick_sem);
     }
 }
@@ -66,11 +93,13 @@ static void hid_rate_timer_stop(void)
 static void hid_rate_timer_start(u8 mode)
 {
     hid_rate_timer_stop();
+    hid_acc = 0;
     hid_tick_cnt = 0;
+    hid_cal_ms = 0;
     if (mode == DS5_RATE_REALTIME) {
-        return;                     /* 实时档不需要节拍 */
+        return;                         /* 实时档不需要节拍 */
     }
-    s_rate_timer = sys_timer_add(NULL, hid_rate_tick_cb, 1);   /* 固定 1ms，分频在回调里 */
+    s_rate_timer = sys_timer_add(NULL, hid_rate_tick_cb, 1);
 }
 
 void ds5_usb_set_poll_rate(u8 mode)
