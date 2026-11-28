@@ -115,10 +115,6 @@ static void gip_input_send_now(void)
     if (!gip_is_ready() || gip_control_pending() || !custom_hid_get_ready(1)) {
         return;
     }
-    if (last_ms && (u32)(now - last_ms) < 2) {
-        return;                     /* 500Hz 上限 */
-    }
-    last_ms = now;
     n = gip_get_input_packet(pkt);
     if (n) {
         memcpy(last, pkt, n);

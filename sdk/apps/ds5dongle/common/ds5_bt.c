@@ -69,6 +69,12 @@ void ds5_hid_input_report(const u8* packet, u16 size)
         return;
     }
 
+    /* GIP：手柄每来一帧 0x31（含麦克风帧）就转发一帧 GIP 输入。
+     * BL616 在 main.c 里对每帧 raw_report 都调 usb_gamepad_send_raw_input，
+     * 不区分是否携带麦克风负载——之前我们只在非麦克风帧里调用，
+     * 开麦后几乎全是麦克风帧，所以速率掉到 ~10/s。*/
+    ds5_usb_gip_input_kick();
+
     if ((packet[2] >> 1) & 1) {          /* 麦克风 Opus 帧 */
         /* 与 BL616 一致：DS5 麦克风 Opus 帧固定 71 字节，报告尾部还有若干字节
          * （序列/校验），整段喂给解码器会产生"噪声混人声"。*/
@@ -85,9 +91,6 @@ void ds5_hid_input_report(const u8* packet, u16 size)
         gip_mic_feed(packet + 4, n);
         return;
     }
-
-    /* GIP：手柄每来一帧非麦克风 0x31，就转发一帧 GIP 输入（BL616 模型）*/
-    ds5_usb_gip_input_kick();
 
     (void)packet;
     (void)size;
