@@ -35,6 +35,7 @@ static u8 s_iso_out_buf[GIP_ISO_OUT_MPS] __attribute__((aligned(4)));
 /* USB FIFO 段（与 SDK 的 .usb_fifo 同区），保证 DMA 可达；不要用
  * usb_alloc_ep_dmabuffer()：它按端点号返回固定小块，0x81 落到 MSD 的 8 字节缓冲 */
 static u8 s_iso_in_buf[GIP_ISO_IN_MPS]   __attribute__((section(".usb_fifo"), aligned(4)));
+static u8 *s_iso_in_p;   /* 实际使用的 ISO IN 缓冲（优先用 SDK 的 DMA 缓冲）*/
 static volatile u8  s_iso_alt1;
 static u8  s_in_seq = 1;
 static volatile u32 s_out_pkts;
@@ -177,7 +178,7 @@ void gip_mic_decode(void)
 static void gip_audio_fill_in(struct usb_device_t *usb_device)
 {
     const usb_dev usb_id = usb_device2id(usb_device);
-    u8 *d = s_iso_in_buf;
+    u8 *d = s_iso_in_p ? s_iso_in_p : s_iso_in_buf;
     s16 mic[GIP_ISO_CAP_SAMPLES];
     u32 flow = s_last_flow ? s_last_flow : GIP_ISO_STEREO_PCM;
 
@@ -200,8 +201,8 @@ static void gip_audio_fill_in(struct usb_device_t *usb_device)
     if (!s_in_seq) {
         s_in_seq = 1;
     }
-    /* 传显式缓冲（此路径已验证不崩） */
-    usb_g_iso_write(usb_id, GIP_ISO_EP_IN, d, GIP_ISO_IN_MPS);   /* 按最大包长度发，短包会让 SDK 分包除零 */
+    /* 与 SDK uac1 mic_transfer 完全一致：数据已写进端点 DMA 缓冲，ptr 传 NULL */
+    usb_g_iso_write(usb_id, GIP_ISO_EP_IN, NULL, GIP_ISO_IN_MPS);
     s_in_pkts++;
 }
 
@@ -278,11 +279,20 @@ void gip_audio_set_alt(struct usb_device_t *usb_device, u32 alt)
                         s_iso_out_buf, GIP_ISO_OUT_MPS);
         usb_set_intr_rxe(usb_id, GIP_ISO_EP_OUT);
 
-                /* 已确认：本 SDK 的 usb_g_iso_write 对非音频类 ISO IN 会内部除零，
-         * 因此这里只做端点配置（不 kick、不启用完成回调），避免崩溃。
-         * 麦克风上行留待改用 UAC2/UAC1 音频类的 ISO IN 通道实现。 */
+                /* 照 SDK uac1 open_mic 的序列：enable_ep -> 取 DMA 缓冲 ->
+         * 注册完成回调 -> ep_config -> 立即 kick 首包。 */
+        usb_enable_ep(usb_id, GIP_ISO_EP_IN);
+        if (!s_iso_in_p) {
+            s_iso_in_p = usb_alloc_ep_dmabuffer(usb_id, GIP_ISO_EP_IN | USB_DIR_IN,
+                                                GIP_ISO_IN_MPS);
+            if (!s_iso_in_p) {
+                s_iso_in_p = s_iso_in_buf;
+            }
+        }
+        usb_g_set_intr_hander(usb_id, GIP_ISO_EP_IN | USB_DIR_IN, gip_audio_iso_in);
         usb_g_ep_config(usb_id, GIP_ISO_EP_IN | USB_DIR_IN, USB_ENDPOINT_XFER_ISOC, 1,
-                        s_iso_in_buf, GIP_ISO_IN_MPS);
+                        s_iso_in_p, GIP_ISO_IN_MPS);
+        gip_audio_fill_in(usb_device);   /* 首包 kick */
 
         ds5_bt_mic_status(1);   /* 告诉手柄开始推送麦克风 Opus 帧 */
         printf("[GIP_AUDIO]iso audio alt1 open\n");
