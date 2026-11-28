@@ -434,6 +434,9 @@ void usb_start(const usb_dev usbfd, u32 class)
 #if DS5_GIP_PROBE
     ds5_usb_gip_mode = 1;
 #endif
+    /* 统一全速：DS 与 GIP 都用 FS（GIP 音频必须 FS；DS 在 FS 下最高 1000Hz，
+     * 250/500/1000 三档均可实现，且切换模式不再改变 USB 速度）。*/
+    usb_ds5_power_init = 0x40;
     /* NV 里的选择优先（PS+D-pad 组合键写入） */
     {
         u8 m = ds5_mode_cfg_load();

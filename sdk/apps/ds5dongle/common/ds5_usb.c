@@ -48,14 +48,16 @@ u8 ds5_hid_interval_hs;
 
 static void hid_interval_apply(u8 mode)
 {
-    /* DS 模式只做高速（全速仅用于 GIP），因此只设置 HS 的 bInterval：
-     * HS 的 bInterval = 2^(N-1) * 125us
-     *   250Hz -> N=5 (2ms)  500Hz -> N=4 (1ms)  1000Hz/实时 -> N=3 (0.5ms) */
-    ds5_hid_interval_fs = 0;              /* 保持 SDK 默认（全速不走这条路） */
+    /* 全工程统一全速（DS 与 GIP 同一套 USB 速度）。
+     * 全速帧 1ms，bInterval 单位 = 1ms：
+     *   250Hz -> 4ms  bInterval=4
+     *   500Hz -> 2ms  bInterval=2
+     *   1000Hz/实时 -> 1ms bInterval=1（全速上限 1000Hz）
+     * HS 字段仍按原值保留（若将来切回高速可直接用）。*/
     switch (mode) {
-    case 0:  ds5_hid_interval_hs = 5; break;
-    case 1:  ds5_hid_interval_hs = 4; break;
-    default: ds5_hid_interval_hs = 3; break;
+    case 0:  ds5_hid_interval_fs = 4; ds5_hid_interval_hs = 5; break;
+    case 1:  ds5_hid_interval_fs = 2; ds5_hid_interval_hs = 4; break;
+    default: ds5_hid_interval_fs = 1; ds5_hid_interval_hs = 3; break;
     }
 }
 
