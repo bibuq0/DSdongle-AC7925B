@@ -317,7 +317,6 @@ int usb_audio_event_handler(void *evt)
         set_uac_mic_tx_handler(usb_id,NULL,uac_mic_tx_handler);
         gip_mic_reset();            /* 复位解码器，避免上一轮流残留 */
         ds5_report_set_mic_enabled(1);   /* 0x39 头告知手柄：麦克风开 */
-        ds5_usb_note_mic_opened();       /* 记录：降速后自动恢复用 */
         ds5_bt_mic_status(1);       /* 让手柄开始推送麦克风 Opus 帧 */
         break;
     case USB_AUDIO_MIC_CLOSE:
