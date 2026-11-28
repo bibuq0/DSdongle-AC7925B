@@ -1,3 +1,9 @@
+> **本项目 = 杰理 AC792N SDK + DS5 Dongle 应用**
+> 应用代码在 `sdk/apps/ds5dongle/`，项目总览见 [`sdk/apps/ds5dongle/README.md`](sdk/apps/ds5dongle/README.md)，
+> 文档索引见 [`doc/README.md`](doc/README.md)。下面为杰理 SDK 原始说明。
+
+---
+
 # AC792N_AIoT_SDK
 
 <div align="center">
