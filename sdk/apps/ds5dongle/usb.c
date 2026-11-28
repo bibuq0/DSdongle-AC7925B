@@ -320,8 +320,10 @@ int usb_audio_event_handler(void *evt)
         ds5_bt_mic_status(1);       /* 让手柄开始推送麦克风 Opus 帧 */
         break;
     case USB_AUDIO_MIC_CLOSE:
-        /* SDK 在关闭时会清空 mic_tx_handler，这里补回，避免后续再打开时送静音 */
-        set_uac_mic_tx_handler(usb_id, NULL, uac_mic_tx_handler);
+        /* 对齐 BL616 的 usbd_audio_close()：关闭时把麦克风发送回调卸掉，
+         * 让 SDK 真正停止轮询 mic IN 端点，释放 USB 带宽（否则 HID 轮询回不到高位）。
+         * 回调会在下次 MIC_OPEN 时重新注册。*/
+        set_uac_mic_tx_handler(usb_id, NULL, NULL);
         gip_mic_reset();
         ds5_report_set_mic_enabled(0);   /* 0x39 头告知手柄：麦克风关 */
         break;
