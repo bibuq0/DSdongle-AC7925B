@@ -38,6 +38,22 @@ static volatile u8 s_input_dirty;
 
 static volatile u8 s_rate_mode = DS5_POLL_RATE_MODE;
 
+/* 端点 bInterval 覆盖值（0 = 用 SDK 默认）：
+ *   250Hz -> FS 2ms / HS 2ms；500Hz -> FS 1ms / HS 1ms；
+ *   1000Hz -> FS 1ms(上限) / HS 0.5ms；实时档同 1000Hz 端点。
+ * 这些值供 SDK 的 custom_hid 描述符生成读取。*/
+u8 ds5_hid_interval_fs;
+u8 ds5_hid_interval_hs;
+
+static void hid_interval_apply(u8 mode)
+{
+    switch (mode) {
+    case 0:  ds5_hid_interval_fs = 2; ds5_hid_interval_hs = 5; break;  /* 2ms  */
+    case 1:  ds5_hid_interval_fs = 1; ds5_hid_interval_hs = 4; break;  /* 1ms  */
+    default: ds5_hid_interval_fs = 1; ds5_hid_interval_hs = 3; break;  /* 0.5ms(HS) */
+    }
+}
+
 /* 节拍：定时器周期本身不准（标称 1ms 实测约 0.83ms，250Hz 会跑成 ~300Hz），
  * 因此运行时先测出定时器真实频率，再用 Bresenham 累加按目标频率投递，
  * 不依赖标称周期。*/
@@ -108,8 +124,14 @@ void ds5_usb_set_poll_rate(u8 mode)
         mode = 0;
     }
     s_rate_mode = mode;
+    hid_interval_apply(mode);
     hid_rate_timer_start(mode);
-    log_info("HID poll rate mode=%u", (unsigned)mode);
+    log_info("HID poll rate mode=%u (fs_iv=%u hs_iv=%u)", (unsigned)mode,
+             (unsigned)ds5_hid_interval_fs, (unsigned)ds5_hid_interval_hs);
+    /* 描述符 bInterval 只在枚举时生效，且必须对上电时序无副作用：
+     * 先撤掉设备再重新枚举，主机立即看到新的轮询间隔。*/
+    usb_pause(1);
+    usb_start(1, 0);
 }
 
 void ds5_usb_input_dirty(void)
@@ -239,6 +261,7 @@ void ds5_usb_init()
         return;
     }
     task_created = true;
+    hid_interval_apply(s_rate_mode);     /* 默认档的端点 bInterval */
     hid_rate_timer_start(s_rate_mode);   /* 固定档位：启动节拍定时器 */
     log_info("hid_report task created (rate mode %u)", (unsigned)s_rate_mode);
 }

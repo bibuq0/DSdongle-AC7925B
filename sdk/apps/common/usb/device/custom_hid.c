@@ -585,9 +585,17 @@ u32 custom_hid_desc_config(const usb_dev usb_id, u8 *ptr, u32 *cur_itf_num)
     ptr[USB_DT_INTERFACE_SIZE + 7] = LOBYTE(get_hid_report_desc_len(0));
     ptr[USB_DT_INTERFACE_SIZE + 8] = HIBYTE(get_hid_report_desc_len(0));
 
+    /* 应用可覆盖中断端点 bInterval（DS5 dongle 用它对齐 BL616 的回报率档位）：
+     * FS: bInterval = N ms；HS: 2^(N-1) * 125us。0 表示用 SDK 默认值。*/
+    extern u8 ds5_hid_interval_fs;
+    extern u8 ds5_hid_interval_hs;
     if (usb_device->bSpeed == USB_SPEED_HIGH) {
-        ptr[9 + 9 + 6] = HID_INTR_INTERVAL_HS;
-        ptr[9 + 9 + 7 + 6] = HID_INTR_INTERVAL_HS;
+        u8 iv = ds5_hid_interval_hs ? ds5_hid_interval_hs : HID_INTR_INTERVAL_HS;
+        ptr[9 + 9 + 6] = iv;
+        ptr[9 + 9 + 7 + 6] = iv;
+    } else if (ds5_hid_interval_fs) {
+        ptr[9 + 9 + 6] = ds5_hid_interval_fs;
+        ptr[9 + 9 + 7 + 6] = ds5_hid_interval_fs;
     }
 
     if (usb_set_interface_hander(usb_id, *cur_itf_num, custom_hid_itf_hander) != *cur_itf_num) {
