@@ -165,7 +165,8 @@ static void __attribute__((unused)) gip_input_task(void *priv)
  * 不使用定时器、不在中断里发送。*/
 void ds5_usb_gip_input_kick(void)
 {
-    gip_input_send_now();
+    /* 已停用：实测在 btstack 回调里发送会让 ISO OUT 音频断流，
+     * 与速率无关（10/s 时同样无声）。GIP 输入改由 gip_tick_cb 发送。*/
 }
 
 static void gip_sof_handler(struct usb_device_t *usb_device, u32 ep, u32 frame)
