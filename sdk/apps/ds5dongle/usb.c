@@ -40,6 +40,7 @@ extern u32 usb_ds5_power_init;
 /* ------------------------- GIP 协议桥接 ------------------------- */
 static u16 gip_tick_timer;
 static u8 gip_input_task_created;
+static volatile u32 gip_sof_cnt;
 static u8 gip_configured;
 static u32 gip_start_ms;
 static u32 gip_log_ms;
@@ -139,6 +140,12 @@ static void __attribute__((unused)) gip_input_task(void *priv)
     }
 }
 
+static void gip_sof_handler(struct usb_device_t *usb_device, u32 ep, u32 frame)
+{
+    (void)usb_device; (void)ep; (void)frame;
+    gip_sof_cnt++;
+}
+
 static void gip_tick_cb(void *priv)
 {
     u32 now = sys_timer_get_ms();
@@ -171,11 +178,12 @@ static void gip_tick_cb(void *priv)
 
     if (!gip_log_ms || (now - gip_log_ms) > 2000) {
         gip_log_ms = now;
-        log_info("GIP st cfg=%d ready=%d hid=%d ctl=%d in=%u ok=%u fail=%u audio=%u mic=%u",
+        log_info("GIP st cfg=%d ready=%d hid=%d ctl=%d in=%u ok=%u fail=%u audio=%u mic=%u sof=%u",
                  gip_configured, gip_is_ready(), custom_hid_get_ready(1),
                  gip_control_pending(), (unsigned)gip_in_try,
                  (unsigned)gip_in_ok, (unsigned)gip_in_fail,
-                 (unsigned)g_ds5_audio_rx_bytes, (unsigned)gip_audio_in_pkts());
+                 (unsigned)g_ds5_audio_rx_bytes, (unsigned)gip_audio_in_pkts(),
+                 (unsigned)gip_sof_cnt);
     }
 
     gip_tick(now);
@@ -312,6 +320,8 @@ void usb_start(const usb_dev usbfd, u32 class)
         class = CUSTOM_HID_CLASS;
         log_info("GIP mode: vendor gip + iso audio, full speed");
         gip_init(gip_send_cb, gip_out_cb);
+        usb_g_set_sof_hander(usbfd, CUSTOM_HID_EP_IN | USB_DIR_IN, gip_sof_handler);
+        usb_sof_isr_reg(usbfd, 3, 0);
         gip_on_usb_reset();
         gip_configured = 0;
         gip_start_ms = sys_timer_get_ms();

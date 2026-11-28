@@ -87,6 +87,10 @@ static const u8 sHIDDescriptor[] = {
 /* P0-4：GIP 配置（照 BL616 minimal GIP + XBOX_GIP_ISO_AUDIO）
  * 接口 0：GIP 中断（2 个 64B 中断端点）
  * 接口 1：alt0 空 / alt1 一对 ISO 端点（OUT 228B、IN 64B，interval 1） */
+#ifndef GIP_INTR_IN_INTERVAL
+#define GIP_INTR_IN_INTERVAL 4   /* FS: 1=1ms,4=4ms；实验用 */
+#endif
+
 static const u8 sGipInterfaceDesc[] = {
     /* ---- Interface 0: GIP interrupt ---- */
     USB_DT_INTERFACE_SIZE, USB_DT_INTERFACE,
@@ -96,7 +100,8 @@ static const u8 sGipInterfaceDesc[] = {
     LOBYTE(MAXP_SIZE_CUSTOM_HIDOUT), HIBYTE(MAXP_SIZE_CUSTOM_HIDOUT), 1,
     USB_DT_ENDPOINT_SIZE, USB_DT_ENDPOINT,
     USB_DIR_IN | CUSTOM_HID_EP_IN, USB_ENDPOINT_XFER_INT,
-    LOBYTE(MAXP_SIZE_CUSTOM_HIDIN), HIBYTE(MAXP_SIZE_CUSTOM_HIDIN), 1,
+    LOBYTE(MAXP_SIZE_CUSTOM_HIDIN), HIBYTE(MAXP_SIZE_CUSTOM_HIDIN),
+    GIP_INTR_IN_INTERVAL,
 
     /* ---- Interface 1 alt 0: vendor audio idle ---- */
     USB_DT_INTERFACE_SIZE, USB_DT_INTERFACE,
