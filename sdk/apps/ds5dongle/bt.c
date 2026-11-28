@@ -717,6 +717,19 @@ void bt_hid_control_get(const u8 reportId)
     stack_handout_credit(1);
 }
 
+/* 主动断开与手柄的 BT 链路（模式切换用：手柄掉线，需重按 PS 重连）*/
+void ds5_bt_link_drop(void)
+{
+    if (!current_device_addr[0] && !current_device_addr[1] &&
+        !current_device_addr[2] && !current_device_addr[3] &&
+        !current_device_addr[4] && !current_device_addr[5]) {
+        return;
+    }
+    log_info("BT link drop (mode switch)");
+    bt_cmd_prepare(USER_CTRL_DISCONNECTION_HCI,
+                   sizeof(current_device_addr), current_device_addr);
+}
+
 void bt_hid_interrupt_send(const u8 *data, u16 size)
 {
     if (!hid_interrupt_cid) return;

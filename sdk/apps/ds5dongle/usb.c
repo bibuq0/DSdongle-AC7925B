@@ -404,28 +404,11 @@ static void gip_speaker_state_send(void)
 void ds5_mode_switch_now(u8 mode)
 {
     ds5_mode_cfg_save(mode);
-
-    /* 离开 GIP 前清干净：停 GIP 定时器 + 复位 GIP 会话状态，
-     * 否则 DS 模式下仍会跑 GIP 逻辑（日志里会继续打 GIP st）。*/
-    if (mode != DS5_MODE_GIP) {
-        if (gip_tick_timer) {
-            sys_timer_del(gip_tick_timer);
-            gip_tick_timer = 0;
-        }
-        gip_on_usb_reset();
-    }
-
     ds5_usb_gip_mode = (mode == DS5_MODE_GIP);
 
     usb_pause(1);          /* 拆掉当前 USB 会话（内部会清 ds5_usb_started） */
     delay_ms(150);         /* 让主机感知断开 */
     usb_start(1, 0);       /* 用新模式重新枚举 */
-
-    /* DS 侧：清掉上次会话残留的输入缓存，避免 "size mismatch: 0" 刷屏 */
-    if (mode != DS5_MODE_GIP) {
-        extern void ds5_usb_input_dirty(void);
-        ds5_usb_input_dirty();
-    }
 }
 
 void usb_start(const usb_dev usbfd, u32 class)
@@ -434,8 +417,7 @@ void usb_start(const usb_dev usbfd, u32 class)
 #if DS5_GIP_PROBE
     ds5_usb_gip_mode = 1;
 #endif
-    /* 统一全速：DS 与 GIP 都用 FS（GIP 音频必须 FS；DS 在 FS 下最高 1000Hz，
-     * 250/500/1000 三档均可实现，且切换模式不再改变 USB 速度）。*/
+    /* 统一全速：DS 与 GIP 都跑 FS */
     usb_ds5_power_init = 0x40;
     /* NV 里的选择优先（PS+D-pad 组合键写入） */
     {

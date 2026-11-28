@@ -112,8 +112,11 @@ void ds5_hid_input_report(const u8* packet, u16 size)
                 armed_ms = now;
                 {
                     u8 m = (dpad == 2) ? 1 : 0;
-                    log_info("PS+dpad -> mode %s (re-enum, no reboot)", (dpad == 2) ? "GIP" : "DS");
-                    ds5_mode_switch_now(m);
+                    log_info("PS+dpad -> mode %s (reboot)", (dpad == 2) ? "GIP" : "DS");
+                    ds5_mode_cfg_save(m);
+                    ds5_bt_link_drop();   /* 对齐 BL616：手柄掉线，需重按 PS */
+                    delay_ms(200);
+                    cpu_reset();          /* 必须整机复位：重枚举会掉回全速 */
                 }
             }
         }
