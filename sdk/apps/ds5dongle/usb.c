@@ -104,13 +104,23 @@ static void gip_rumble_flush(u32 now_ms)
 /* GIP 输入发送：必须任务上下文调用（中断里发会破坏 ISO OUT 音频）。*/
 static void gip_input_send_now(void)
 {
-    /* GIP 驱动上限 500Hz：超过会破坏驱动（实测 1000Hz 时扬声器断流）。*/
-    static u32 last_ms;
-    u32 now = sys_timer_get_ms();
+    /* GIP 驱动上限 500Hz：超过会破坏驱动（实测 700~1000Hz 扬声器全断）。
+     * sys_timer_get_ms 的 tick ≈10ms，用它做窗口计数：每窗口最多 5 帧 = 500Hz。*/
+    static u32 win_ms, win_cnt;
     static u8 last[64];
     static u16 last_n;
+    u32 now = sys_timer_get_ms();
     u8 pkt[64];
     u16 n;
+
+    if (now != win_ms) {
+        win_ms = now;
+        win_cnt = 0;
+    }
+    if (win_cnt >= 5) {
+        return;
+    }
+    win_cnt++;
 
     if (!gip_is_ready() || gip_control_pending() || !custom_hid_get_ready(1)) {
         return;
