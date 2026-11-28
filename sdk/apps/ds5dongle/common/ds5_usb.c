@@ -19,7 +19,6 @@ static u8 state_data[64];
 
 static bool task_created = false;
 static OS_SEM hid_tx_sem;
-static OS_SEM hid_tick_sem;      /* 固定回报率档位的节拍信号 */
 static u16 s_rate_timer;
 
 /* 输入上报"有新数据才发"（仅实时档位用）：controller 每次上报输入时置位 */
@@ -30,13 +29,13 @@ static volatile u8 s_input_dirty;
  *   1 = 500 Hz
  *   2 = 1000 Hz
  *   3 = 实时：手柄蓝牙上报多少就上报多少 */
-#ifndef DS5_POLL_RATE_MODE
-#define DS5_POLL_RATE_MODE 0
+#ifndef DS5_POLL_RATE_DEFAULT
+#define DS5_POLL_RATE_DEFAULT 0
 #endif
 
 #define DS5_RATE_REALTIME 3
 
-static volatile u8 s_rate_mode = DS5_POLL_RATE_MODE;
+static volatile u8 s_rate_mode = DS5_POLL_RATE_DEFAULT;
 
 /* 端点 bInterval 覆盖值（0 = 用 SDK 默认）：
  *   250Hz -> FS 2ms / HS 2ms；500Hz -> FS 1ms / HS 1ms；
@@ -270,7 +269,6 @@ void ds5_usb_init()
         return;
     }
     os_sem_create(&hid_tx_sem, 0);
-    os_sem_create(&hid_tick_sem, 0);
     int err = task_create(ds5_hid_report_task, NULL, "hid_report");
     if (err)
     {
