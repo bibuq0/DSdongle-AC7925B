@@ -90,9 +90,11 @@ static void gip_rumble_flush(u32 now_ms)
     if (l == gip_rumble_sent_l && r == gip_rumble_sent_r) {
         return;
     }
-    /* 对齐 BL616：不做时间合并，tick（10ms）看到变化就下发。
-     * 之前 25ms 合并会导致延迟且窗口内变化被丢弃（顿）。*/
-    (void)now_ms;
+    /* 4ms 间隔（≈250Hz）：与 BL616 的主机节奏（XInput 报告率）一致。
+     * 2ms 定时器仍负责及时性，这里只限制同一马达值的最短重发间隔。*/
+    if (gip_rumble_ms && (u32)(now_ms - gip_rumble_ms) < 4) {
+        return;
+    }
     gip_rumble_ms = now_ms;
     gip_rumble_sent_l = l;
     gip_rumble_sent_r = r;
