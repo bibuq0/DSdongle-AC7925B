@@ -47,10 +47,14 @@ u8 ds5_hid_interval_hs;
 
 static void hid_interval_apply(u8 mode)
 {
+    /* DS 模式只做高速（全速仅用于 GIP），因此只设置 HS 的 bInterval：
+     * HS 的 bInterval = 2^(N-1) * 125us
+     *   250Hz -> N=5 (2ms)  500Hz -> N=4 (1ms)  1000Hz/实时 -> N=3 (0.5ms) */
+    ds5_hid_interval_fs = 0;              /* 保持 SDK 默认（全速不走这条路） */
     switch (mode) {
-    case 0:  ds5_hid_interval_fs = 2; ds5_hid_interval_hs = 5; break;  /* 2ms  */
-    case 1:  ds5_hid_interval_fs = 1; ds5_hid_interval_hs = 4; break;  /* 1ms  */
-    default: ds5_hid_interval_fs = 1; ds5_hid_interval_hs = 3; break;  /* 0.5ms(HS) */
+    case 0:  ds5_hid_interval_hs = 5; break;
+    case 1:  ds5_hid_interval_hs = 4; break;
+    default: ds5_hid_interval_hs = 3; break;
     }
 }
 
@@ -126,8 +130,8 @@ void ds5_usb_set_poll_rate(u8 mode)
     s_rate_mode = mode;
     hid_interval_apply(mode);
     hid_rate_timer_start(mode);
-    log_info("HID poll rate mode=%u (fs_iv=%u hs_iv=%u)", (unsigned)mode,
-             (unsigned)ds5_hid_interval_fs, (unsigned)ds5_hid_interval_hs);
+    log_info("HID poll rate mode=%u (hs_iv=%u)", (unsigned)mode,
+             (unsigned)ds5_hid_interval_hs);
     /* 描述符 bInterval 只在枚举时生效，且必须对上电时序无副作用：
      * 先撤掉设备再重新枚举，主机立即看到新的轮询间隔。*/
     usb_pause(1);
