@@ -219,6 +219,8 @@ void gip_audio_prime(void)
 }
 
 
+u32 gip_diag_pkts, gip_diag_peak;
+
 static void gip_audio_iso_out(struct usb_device_t *usb_device, u32 ep)
 {
     const usb_dev usb_id = usb_device2id(usb_device);
@@ -252,6 +254,18 @@ static void gip_audio_iso_out(struct usb_device_t *usb_device, u32 ep)
     }
     if (!frames) {
         return;
+    }
+    /* 诊断统计（中断上下文不能打日志，由任务上下文的 GIP st 日志读取） */
+    {
+        u32 i;
+        for (i = 0; i < frames * 2; i++) {
+            s16 v = lr[i];
+            u32 a = (u32)(v < 0 ? -v : v);
+            if (a > gip_diag_peak) {
+                gip_diag_peak = a;
+            }
+        }
+        gip_diag_pkts++;
     }
     memcpy(lr, p + skip, frames * 4);
     s_last_flow = frames * 4;

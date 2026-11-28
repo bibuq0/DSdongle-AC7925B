@@ -98,6 +98,27 @@ static void gip_rumble_flush(u32 now_ms)
     ds5_report_send_state(&st);
 }
 
+/* GIP 输入发送：由 IN 完成回调驱动，tick 只做兜底 */
+static void gip_input_send_now(void)
+{
+    u8 pkt[64];
+    u16 n;
+
+    if (!gip_is_ready() || gip_control_pending() || !custom_hid_get_ready(1)) {
+        return;
+    }
+    n = gip_get_input_packet(pkt);
+    if (!n) {
+        return;
+    }
+    gip_in_try++;
+    if (gip_send_cb(pkt, n)) {
+        gip_in_ok++;
+    } else {
+        gip_in_fail++;
+    }
+}
+
 static void gip_tick_cb(void *priv)
 {
     u32 now = sys_timer_get_ms();
@@ -130,17 +151,19 @@ static void gip_tick_cb(void *priv)
 
     if (!gip_log_ms || (now - gip_log_ms) > 2000) {
         gip_log_ms = now;
-        log_info("GIP st cfg=%d ready=%d hid=%d ctl=%d in=%u ok=%u fail=%u audio=%u mic=%u",
+        extern u32 gip_diag_pkts, gip_diag_peak;
+        log_info("GIP st cfg=%d ready=%d hid=%d ctl=%d in=%u ok=%u fail=%u audio=%u mic=%u pcm=%u peak=%u",
                  gip_configured, gip_is_ready(), custom_hid_get_ready(1),
                  gip_control_pending(), (unsigned)gip_in_try,
                  (unsigned)gip_in_ok, (unsigned)gip_in_fail,
-                 (unsigned)g_ds5_audio_rx_bytes, (unsigned)gip_audio_in_pkts());
+                 (unsigned)g_ds5_audio_rx_bytes, (unsigned)gip_audio_in_pkts(),
+                 (unsigned)gip_diag_pkts, (unsigned)gip_diag_peak);
     }
 
     gip_tick(now);
 
     /* GIP 输入流：协议层只负责编码，发包由调用方做（125Hz，与 XInput 一致） */
-    if (gip_is_ready() && !gip_control_pending() && (now - gip_input_ms) >= 1) {
+    if (gip_is_ready() && !gip_control_pending() && (now - gip_input_ms) >= 100) {
         u8 pkt[64];
         u16 n;
 
@@ -158,8 +181,21 @@ static void gip_tick_cb(void *priv)
 }
 
 
+static void gip_input_send_now(void);
+
 static void custom_hid_tx_handler(const usb_dev usb_id)
 {
+    if (ds5_usb_gip_mode) {
+        /* IN 完成 → 端点空出就发下一帧（BL616 usb_gamepad_send_raw_input 模型）。
+         * 2ms 限速 = 500Hz，对上 GIP 驱动上限；不再有第二条发送路径。*/
+        static u32 last_ms;
+        u32 now = sys_timer_get_ms();
+        if (!last_ms || (u32)(now - last_ms) >= 2) {
+            last_ms = now;
+            gip_input_send_now();
+        }
+        return;
+    }
     ds5_usb_tx_done();
 }
 
