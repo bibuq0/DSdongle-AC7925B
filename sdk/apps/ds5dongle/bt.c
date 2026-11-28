@@ -744,10 +744,20 @@ void bt_hid_interrupt_send(const u8 *data, u16 size)
     pkt.len = 1 + size;
     pkt.ts_ms = sys_timer_get_ms();
 
-    /* 对齐 BL616（bt_hid_host.c「FIFO full: drop oldest frame」）：
-     * 0x31 状态包与 0x39 音频包共用这个 10 深队列，队列满时**丢最旧**，
-     * 保证新包（尤其是 547B 的音频）永远能进队。
-     * 之前是 push 失败直接返回，震动包一多就把音频包饿死 → 扬声器无声。*/
+    /* 对齐 BL616（bt_hid_host.c）：547B 的 0x39 音频包**直发 L2CAP、绕过共用 FIFO**，
+     * 只有 0x31 状态/震动包走队列。这样震动再怎么发都不会挤掉音频帧。
+     * 直发失败（链路忙）再回退入队，不丢音频。*/
+    if (size >= 400)
+    {
+        if (l2cap_send(hid_interrupt_cid, pkt.data, (u16)pkt.len) == 0)
+        {
+            stack_handout_credit(1);
+            return;
+        }
+        log_debug("audio direct send busy, fallback to queue");
+    }
+
+    /* 0x31 走队列：队列满时丢最旧（BL616「FIFO full: drop oldest frame」）*/
     if (queue_count(&interrupt_queue) >= 10)
     {
         queue_pop(&interrupt_queue, NULL);
