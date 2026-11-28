@@ -98,46 +98,6 @@ static void gip_rumble_flush(u32 now_ms)
     ds5_report_send_state(&st);
 }
 
-/* GIP 输入上报：对齐 BL616 的“手柄来一帧就发一帧”，并限速 500Hz。
- * GIP 驱动理论最高 500Hz，再快会破坏驱动（也挤占 ISO 音频）。
- * 只在 BT 报告回调（任务上下文）调用；USB 中断里不发送，避免并发进 USB 栈。*/
-#define GIP_INPUT_MIN_MS 2      /* 500Hz */
-
-void ds5_usb_gip_input_kick(void)
-{
-    static u32 last_ms;
-    static volatile u8 busy;
-    u32 now;
-    u8 pkt[64];
-    u16 n;
-
-    if (!ds5_usb_gip_mode || !gip_is_ready() || gip_control_pending()) {
-        return;
-    }
-    now = sys_timer_get_ms();
-    if (last_ms && (u32)(now - last_ms) < GIP_INPUT_MIN_MS) {
-        return;
-    }
-    if (busy) {
-        return;                 /* 防重入（定时器兜底与 BT 回调之间） */
-    }
-    if (!custom_hid_get_ready(1)) {
-        return;
-    }
-    busy = 1;
-    last_ms = now;
-    n = gip_get_input_packet(pkt);
-    if (n) {
-        gip_in_try++;
-        if (gip_send_cb(pkt, n)) {
-            gip_in_ok++;
-        } else {
-            gip_in_fail++;
-        }
-    }
-    busy = 0;
-}
-
 static void gip_tick_cb(void *priv)
 {
     u32 now = sys_timer_get_ms();
@@ -179,8 +139,8 @@ static void gip_tick_cb(void *priv)
 
     gip_tick(now);
 
-    /* 兜底：手柄 BT 报告停了（或刚连接）时仍保持上报 */
-    if ((u32)(now - gip_input_ms) >= 100) {
+    /* GIP 输入流：协议层只负责编码，发包由调用方做（125Hz，与 XInput 一致） */
+    if (gip_is_ready() && !gip_control_pending() && (now - gip_input_ms) >= 1) {
         u8 pkt[64];
         u16 n;
 
