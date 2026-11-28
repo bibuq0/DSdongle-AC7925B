@@ -88,7 +88,7 @@ static const u8 sHIDDescriptor[] = {
  * 接口 0：GIP 中断（2 个 64B 中断端点）
  * 接口 1：alt0 空 / alt1 一对 ISO 端点（OUT 228B、IN 64B，interval 1） */
 #ifndef GIP_INTR_IN_INTERVAL
-#define GIP_INTR_IN_INTERVAL 4   /* FS: 1=1ms,4=4ms；实验用 */
+#define GIP_INTR_IN_INTERVAL 1   /* FS: 1=1ms（实测主机不按此节流）*/
 #endif
 
 static const u8 sGipInterfaceDesc[] = {

@@ -320,8 +320,6 @@ void usb_start(const usb_dev usbfd, u32 class)
         class = CUSTOM_HID_CLASS;
         log_info("GIP mode: vendor gip + iso audio, full speed");
         gip_init(gip_send_cb, gip_out_cb);
-        usb_g_set_sof_hander(usbfd, CUSTOM_HID_EP_IN | USB_DIR_IN, gip_sof_handler);
-        usb_sof_isr_reg(usbfd, 3, 0);
         gip_on_usb_reset();
         gip_configured = 0;
         gip_start_ms = sys_timer_get_ms();
