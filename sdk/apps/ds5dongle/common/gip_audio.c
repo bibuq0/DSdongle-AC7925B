@@ -22,6 +22,7 @@
 
 /* 蓝牙侧：打开/关闭手柄麦克风流（DS5 0x32 输出报文） */
 extern void ds5_bt_mic_status(int enable);
+extern void ds5_report_set_mic_enabled(u8 enabled);
 
 #define GIP_ISO_STEREO_PCM  192
 #define GIP_ISO_CAP_SAMPLES 24
@@ -313,6 +314,10 @@ void gip_audio_set_alt(struct usb_device_t *usb_device, u32 alt)
                         s_iso_in_p, GIP_ISO_IN_MPS);
         gip_audio_fill_in(usb_device);   /* 首包 kick */
 
+        /* 关键：0x39 音频头的麦克风位必须同时置 0x7F，否则只要扬声器在
+         * 出声，每个 0x39 都会告诉手柄"麦克风关闭"（0x7E），手柄推 2 秒
+         * 麦克风帧就停（GIP 模式此前漏了这一步，DS 模式由 UAC 事件设置）。*/
+        ds5_report_set_mic_enabled(1);
         ds5_bt_mic_status(1);   /* 告诉手柄开始推送麦克风 Opus 帧 */
         printf("[GIP_AUDIO]iso audio alt1 open\n");
     } else {
@@ -322,6 +327,7 @@ void gip_audio_set_alt(struct usb_device_t *usb_device, u32 alt)
         usb_clr_intr_txe(usb_id, GIP_ISO_EP_IN);
         usb_g_set_intr_hander(usb_id, GIP_ISO_EP_IN | USB_DIR_IN, NULL);
         usb_g_isr_wait_exit(usb_id);
+        ds5_report_set_mic_enabled(0);
         ds5_bt_mic_status(0);
         printf("[GIP_AUDIO]iso audio alt0 close, out=%u frames=%u in=%u\n",
                (unsigned)s_out_pkts, (unsigned)s_out_frames, (unsigned)s_in_pkts);
