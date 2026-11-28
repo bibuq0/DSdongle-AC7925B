@@ -17,6 +17,9 @@
 #include "ibtstack.h"
 #include "queue.h"
 #include "gpio.h"
+#include "vm.h"
+
+void ds5_bt_clear_bonds(void);
 
 #define LOG_TAG             "[AC7925B_BT]"
 #define LOG_ERROR_ENABLE
@@ -718,6 +721,17 @@ void bt_hid_control_get(const u8 reportId)
 }
 
 /* 主动断开与手柄的 BT 链路（模式切换用：手柄掉线，需重按 PS 重连）*/
+
+/* 清配对（对齐 BL616 的 bt_hid_host_clear_bonds()）：
+ * 杰理把手柄链路密钥存在 VM 区，vm_eraser() 会一并擦掉，
+ * 之后重新上电即进入"接受新手柄"状态，手柄用 PS+Create 即可重配。*/
+void ds5_bt_clear_bonds(void)
+{
+    log_info("clear bonds (vm erase), reboot");
+    vm_eraser();
+    cpu_reset();
+}
+
 void ds5_bt_link_drop(void)
 {
     if (!current_device_addr[0] && !current_device_addr[1] &&

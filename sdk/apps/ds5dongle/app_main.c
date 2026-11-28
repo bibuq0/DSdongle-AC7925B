@@ -40,6 +40,8 @@ const struct task_info task_info_table[] = {
 };
 
 
+void ds5_bt_clear_bonds(void);
+
 static int key_long(struct key_event *key)
 {
     switch (key->value) {
@@ -75,6 +77,10 @@ static int key_event_handler(struct key_event *key)
         key_click(key);
         break;
     case KEY_EVENT_DOUBLE_CLICK:
+        /* 对齐 BL616 的"清所有配对"：擦 VM 后复位，手柄用 PS+Create 重配 */
+        if (key->value == KEY_POWER) {
+            ds5_bt_clear_bonds();
+        }
         break;
     case KEY_EVENT_TRIPLE_CLICK:
         break;
