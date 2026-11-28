@@ -41,6 +41,7 @@ extern u32 usb_ds5_power_init;
 static u16 gip_tick_timer;
 static u8 gip_input_task_created;
 static u8 gip_poll_task_created;
+static int gip_us_timer_id;
 static volatile u32 gip_sof_cnt;
 static u8 gip_configured;
 static u32 gip_start_ms;
@@ -104,23 +105,11 @@ static void gip_rumble_flush(u32 now_ms)
 /* GIP 输入发送：必须任务上下文调用（中断里发会破坏 ISO OUT 音频）。*/
 static void gip_input_send_now(void)
 {
-    /* GIP 驱动上限 500Hz：超过会破坏驱动（实测 700~1000Hz 扬声器全断）。
-     * sys_timer_get_ms 的 tick ≈10ms，用它做窗口计数：每窗口最多 5 帧 = 500Hz。*/
-    static u32 win_ms, win_cnt;
+    /* 节拍由 2ms 微秒定时器给出（500Hz = GIP 驱动上限），这里不再自行限速。*/
     static u8 last[64];
     static u16 last_n;
-    u32 now = sys_timer_get_ms();
     u8 pkt[64];
     u16 n;
-
-    if (now != win_ms) {
-        win_ms = now;
-        win_cnt = 0;
-    }
-    if (win_cnt >= 5) {
-        return;
-    }
-    win_cnt++;
 
     if (!gip_is_ready() || gip_control_pending() || !custom_hid_get_ready(1)) {
         return;
@@ -182,6 +171,15 @@ static void gip_poll_task(void *priv)
         gip_input_send_now();
         delay_us(200);
     }
+}
+
+/* 2ms 微秒定时器：500Hz GIP 输入节拍。
+ * sys_usec_timer_add(..., call_in_irq=0) 在任务上下文回调，
+ * 不在中断、也不在 btstack 回调里发送——这两个上下文都会破坏 ISO 音频。*/
+static void gip_us_cb(void *priv)
+{
+    (void)priv;
+    gip_input_send_now();
 }
 
 static void gip_tick_cb(void *priv)
@@ -368,7 +366,11 @@ void usb_start(const usb_dev usbfd, u32 class)
          * 实测 delay_us() 会长时间关中断，直接把 ISO OUT 音频拖死（手柄无声），
          * 而 GIP 输入速率本来也被主机轮询限制在 ~110/s，收益为负。
          * 输入上报继续由 gip_tick_cb（sys_timer，10ms=100Hz）驱动。*/
-        gip_tick_timer = sys_timer_add(NULL, gip_tick_cb, 1);   /* 1ms 轮询，对齐 BL616 GIP */
+        gip_tick_timer = sys_timer_add(NULL, gip_tick_cb, 1);
+        if (!gip_us_timer_id) {
+            gip_us_timer_id = sys_usec_timer_add(NULL, gip_us_cb, 2000, 0, 0);
+            log_info("GIP input usec timer %d (2ms/500Hz)", gip_us_timer_id);
+        }   /* 1ms 轮询，对齐 BL616 GIP */
         }
     } else if (class == 0) {
         class = USB_DEVICE_CLASS_CONFIG_2_0;
