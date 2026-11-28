@@ -214,8 +214,9 @@ static void gip_tick_cb(void *priv)
     }
 
     if (!gip_log_ms || (now - gip_log_ms) > 2000) {
+        extern volatile s16 gip_pcm_peak; extern volatile u32 gip_pcm_out_pkts;
         gip_log_ms = now;
-        log_info("GIP st cfg=%d ready=%d hid=%d ctl=%d in=%u ok=%u fail=%u audio=%u mic=%u sof=%u",
+        log_info("GIP st cfg=%d ready=%d hid=%d ctl=%d in=%u ok=%u fail=%u audio=%u mic=%u pk=%u np=%u sof=%u",
                  gip_configured, gip_is_ready(), custom_hid_get_ready(1),
                  gip_control_pending(), (unsigned)gip_in_try,
                  (unsigned)gip_in_ok, (unsigned)gip_in_fail,
