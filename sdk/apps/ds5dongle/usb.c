@@ -399,6 +399,18 @@ static void gip_speaker_state_send(void)
     ds5_report_send_state_raw(vbuf, sizeof(vbuf));
 }
 
+/* 不重启芯片切换模式：只重枚举 USB（对齐 BL616 的"切换后快速生效"）。
+ * 失败时调用方回退到 cpu_reset()。*/
+void ds5_mode_switch_now(u8 mode)
+{
+    ds5_mode_cfg_save(mode);
+    ds5_usb_gip_mode = (mode == DS5_MODE_GIP);
+
+    usb_pause(1);          /* 拆掉当前 USB 会话（内部会清 ds5_usb_started） */
+    delay_ms(150);         /* 让主机感知断开 */
+    usb_start(1, 0);       /* 用新模式重新枚举 */
+}
+
 void usb_start(const usb_dev usbfd, u32 class)
 {
     log_info("usb_start");

@@ -10,6 +10,7 @@
 #include "debug.h"
 #include "cpu.h"
 void ds5_mode_cfg_save(u8 mode);
+void ds5_mode_switch_now(u8 mode);
 
 #include "ds5_bt.h"
 
@@ -109,10 +110,11 @@ void ds5_hid_input_report(const u8* packet, u16 size)
             u32 now = sys_timer_get_ms();
             if (!armed_ms || (u32)(now - armed_ms) > 1500) {
                 armed_ms = now;
-                ds5_mode_cfg_save((dpad == 2) ? 1 : 0);
-                log_info("PS+dpad -> mode %s, reboot", (dpad == 2) ? "GIP" : "DS");
-                delay_ms(80);
-                cpu_reset();
+                {
+                    u8 m = (dpad == 2) ? 1 : 0;
+                    log_info("PS+dpad -> mode %s (re-enum, no reboot)", (dpad == 2) ? "GIP" : "DS");
+                    ds5_mode_switch_now(m);
+                }
             }
         }
     }
