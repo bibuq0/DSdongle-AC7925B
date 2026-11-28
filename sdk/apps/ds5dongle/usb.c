@@ -326,6 +326,10 @@ int usb_audio_event_handler(void *evt)
         set_uac_mic_tx_handler(usb_id, NULL, NULL);
         gip_mic_reset();
         ds5_report_set_mic_enabled(0);   /* 0x39 头告知手柄：麦克风关 */
+        /* BL616 的做法：下发 0x32 麦克风状态(off)，让手柄停止推送麦克风 Opus 帧。
+         * 否则 BT 上行带宽一直被麦克风占用，控制器只能以较低速率上报输入
+         * （表现为“有效回报率”掉到 600 且关麦后不恢复）。*/
+        ds5_bt_mic_status(0);
         break;
     case USB_AUDIO_SET_PLAY_VOL:
             int l = (int)((u32)value & 0xffff);
