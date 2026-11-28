@@ -123,6 +123,16 @@ static void gip_input_send_now(void)
     }
 }
 
+/* BL616 的 GIP 输入是在“收到手柄 BT 输入帧”时立刻发一帧
+ * （usb_gamepad_send_raw_input，端点忙则跳过），不是靠定时器。
+ * 这里提供同样的入口，由 ds5_bt 每收到一帧 0x31 调用。*/
+void ds5_usb_gip_input_kick(void)
+{
+    if (ds5_usb_gip_mode) {
+        gip_input_send_now();
+    }
+}
+
 static void gip_tick_cb(void *priv)
 {
     u32 now = sys_timer_get_ms();

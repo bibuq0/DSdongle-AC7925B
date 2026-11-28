@@ -86,6 +86,10 @@ void ds5_hid_input_report(const u8* packet, u16 size)
         return;
     }
 
+    /* 非麦克风的 0x31 状态帧：GIP 模式下立刻转发一帧 GIP 输入
+     * （对齐 BL616：BT 报告驱动，端点忙则跳过）。*/
+    ds5_usb_gip_input_kick();
+
     (void)packet;
     (void)size;
 
