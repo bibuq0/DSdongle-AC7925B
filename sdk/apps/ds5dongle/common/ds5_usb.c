@@ -58,47 +58,51 @@ static void hid_interval_apply(u8 mode)
     }
 }
 
-/* 节拍：定时器周期本身不准（标称 1ms 实测约 0.83ms，250Hz 会跑成 ~300Hz），
- * 因此运行时先测出定时器真实频率，再用 Bresenham 累加按目标频率投递，
- * 不依赖标称周期。*/
-static volatile u32 hid_tick_cnt;      /* 校准窗口内的回调次数 */
-static volatile u32 hid_cal_ms;        /* 校准窗口起点(ms) */
-static volatile u32 hid_tick_hz = 1000;/* 定时器实际频率，先按标称 1kHz 起步 */
-static u32 hid_acc;                    /* Bresenham 累加器 */
+/* 节拍改用 USB SOF（主机真实时间基）：
+ * 之前用 sys_timer 做节拍，但它的周期与 sys_timer_get_ms() 共用同一时基，
+ * 实际比墙钟快约 1.2 倍（标称 1ms 实为 ~0.83ms），250Hz 于是变成 ~300Hz，
+ * 且自校准用同一把尺子也测不出偏差。SOF 由主机产生，绝对准确。
+ *   HS: 每 125us 一个 SOF -> 8000/s
+ *   FS: 每 1ms   一个 SOF -> 1000/s
+ * 250/500/1000Hz 分别按 32/16/8（HS）或 4/2/1（FS）个 SOF 发送一次。*/
+static volatile u32 hid_sof_cnt;
+static volatile u32 hid_sof_rate = 8000;      /* 每秒 SOF 数，用于统计与自检 */
+static u32 hid_sof_win;
 
-static void hid_rate_calibrate(u32 now_ms)
+void ds5_usb_sof_handler(struct usb_device_t *usb_device, u32 ep, u32 frame)
 {
-    if (!hid_cal_ms) {
-        hid_cal_ms = now_ms;
-        return;
+    (void)usb_device;
+    (void)ep;
+    (void)frame;
+
+    hid_sof_cnt++;
+
+    if (s_rate_mode == DS5_RATE_REALTIME) {
+        return;                               /* 实时档由输入驱动，不用 SOF 节拍 */
     }
-    u32 dt = now_ms - hid_cal_ms;
-    if (dt >= 1000) {
-        hid_tick_hz = (hid_tick_cnt * 1000u) / dt;
-        if (hid_tick_hz < 100 || hid_tick_hz > 20000) {
-            hid_tick_hz = 1000;         /* 异常值兜底 */
-        }
-        hid_tick_cnt = 0;
-        hid_cal_ms = now_ms;
+
+    u32 div;
+    if (s_rate_mode == 0) {
+        div = (hid_sof_rate > 2000) ? 32 : 4;          /* 250Hz */
+    } else if (s_rate_mode == 1) {
+        div = (hid_sof_rate > 2000) ? 16 : 2;          /* 500Hz */
+    } else {
+        div = (hid_sof_rate > 2000) ? 8 : 1;           /* 1000Hz */
+    }
+    if ((hid_sof_cnt % div) == 0) {
+        os_sem_post(&hid_tick_sem);
     }
 }
 
-static void hid_rate_tick_cb(void *priv)
+/* 每秒统计一次真实 SOF 频率（自检用，不参与节拍） */
+static void hid_sof_rate_log(void *priv)
 {
     (void)priv;
-    u32 now_ms = sys_timer_get_ms();
-    hid_tick_cnt++;
-    hid_rate_calibrate(now_ms);
-
-    if (s_rate_mode == DS5_RATE_REALTIME) {
-        return;                         /* 实时档不用节拍 */
-    }
-
-    u32 rate = (s_rate_mode == 0) ? 250u : ((s_rate_mode == 1) ? 500u : 1000u);
-    hid_acc += rate;
-    if (hid_acc >= hid_tick_hz) {
-        hid_acc -= hid_tick_hz;
-        os_sem_post(&hid_tick_sem);
+    u32 n = hid_sof_cnt - hid_sof_win;
+    hid_sof_win = hid_sof_cnt;
+    if (n) {
+        hid_sof_rate = n;
+        log_info("sof/s=%u mode=%u", (unsigned)n, (unsigned)s_rate_mode);
     }
 }
 
@@ -113,13 +117,10 @@ static void hid_rate_timer_stop(void)
 static void hid_rate_timer_start(u8 mode)
 {
     hid_rate_timer_stop();
-    hid_acc = 0;
-    hid_tick_cnt = 0;
-    hid_cal_ms = 0;
     if (mode == DS5_RATE_REALTIME) {
-        return;                         /* 实时档不需要节拍 */
+        return;
     }
-    s_rate_timer = sys_timer_add(NULL, hid_rate_tick_cb, 1);
+    s_rate_timer = sys_timer_add(NULL, hid_sof_rate_log, 1000);   /* 每秒一次自检日志 */
 }
 
 void ds5_usb_set_poll_rate(u8 mode)
