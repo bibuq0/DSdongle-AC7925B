@@ -12,7 +12,7 @@
  *   2 = 1000Hz
  *   3 = 实时（跟随手柄蓝牙上报，实测 750-800Hz）*/
 #ifndef DS5_POLL_RATE_DEFAULT
-#define DS5_POLL_RATE_DEFAULT                  0
+#define DS5_POLL_RATE_DEFAULT                  1
 #endif
 
 /* 构建类型总开关：

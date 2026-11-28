@@ -7,6 +7,7 @@
 #define LOG_INFO_ENABLE
 #define LOG_DEBUG_ENABLE
 #include "debug.h"
+#include "app_config.h"
 
 #include "task.h"
 #include "os/os_api.h"
@@ -23,6 +24,7 @@ static u16 s_rate_timer;
 
 /* 输入上报"有新数据才发"（仅实时档位用）：controller 每次上报输入时置位 */
 static volatile u8 s_input_dirty;
+static volatile u32 s_ready_fail;   /* 端点忙次数（诊断）*/
 
 /* 回报率档位（对标 BL616 的 polling rate 三档 + 实时档）
  *   0 = 250 Hz（默认，BL616 CFG_DEFAULT_POLLING_RATE_MODE=0）
@@ -161,6 +163,7 @@ static void ds5_hid_report_task(void* priv)
     {
         if (!custom_hid_get_ready(1))
         {
+            s_ready_fail++;
             os_sem_pend(&hid_tx_sem, 1); // 发送完成时唤醒，超时后重查配置/端点状态
             continue;
         }
@@ -202,7 +205,9 @@ static void ds5_hid_report_task(void* priv)
             if (!tx_ms) {
                 tx_ms = now_ms;
             } else if ((u32)(now_ms - tx_ms) >= 1000) {
-                log_info("hid tx/s=%u mode=%u", (unsigned)tx_n, (unsigned)s_rate_mode);
+                log_info("hid tx/s=%u busy/s=%u mode=%u", (unsigned)tx_n,
+                         (unsigned)s_ready_fail, (unsigned)s_rate_mode);
+                s_ready_fail = 0;
                 tx_n = 0;
                 tx_ms = now_ms;
             }
