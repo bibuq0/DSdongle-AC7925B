@@ -39,3 +39,5 @@ tmp/
 
 # Shell crash dumps
 *.stackdump
+
+dist/

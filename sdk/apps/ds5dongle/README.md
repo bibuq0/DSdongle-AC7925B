@@ -56,6 +56,23 @@
 
 工具链：`C:\JL\pi32`（杰理 RISC-V 工具链，需在 PATH 或由 SDK 自动引用）。
 
+### 推荐：用构建脚本（自动区分 debug / release）
+
+```powershell
+.\tools\build.ps1              # debug：保留串口日志
+.\tools\build.ps1 -Release     # release：关闭全部调试日志
+```
+
+产物分别落在 `dist\debug\jl_isd.ufw` 与 `dist\release\jl_isd.ufw`；
+脚本通过临时改 `DS5_RELEASE_BUILD` 切换，构建后自动还原（`-Keep` 可保留）。
+
+| 模式 | 大小（参考） | 说明 |
+|---|---|---|
+| debug | ~1325 KB | 有日志，用于排查 |
+| release | ~1261 KB | 无日志，用于交付 |
+
+### 手动编译
+
 ```powershell
 cd sdk
 ..\sdk\tools\utils\make.exe ac792n_ds5dongle -j8
