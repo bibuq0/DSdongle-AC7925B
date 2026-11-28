@@ -244,8 +244,10 @@ static void gip_tick_cb(void *priv)
             uint8_t hv = 0, hm = 0;
             gip_get_headset_volume(&hv, &hm);
             if (vol_sent && hv != last_vol) {
+                extern void ds5_state_set_vol_from_uac(int raw);
                 last_vol = hv;
-                gip_speaker_state_send();
+                /* 应用主机音量（0-100），该函数内部会下发状态给手柄 */
+                ds5_state_set_vol_from_uac((int)hv);
             }
         }
     }
