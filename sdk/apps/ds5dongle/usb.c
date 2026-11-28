@@ -124,7 +124,7 @@ static void gip_input_send_now(void)
  * 注意：任务名必须在 app_main.c 的 task_info_table 里登记，否则 task_create 静默失败。*/
 #define GIP_INPUT_PERIOD_MS 2
 
-static void gip_input_task(void *priv)
+static void __attribute__((unused)) gip_input_task(void *priv)
 {
     (void)priv;
     while (1) {
@@ -181,7 +181,7 @@ static void gip_tick_cb(void *priv)
     gip_tick(now);
 
     /* GIP 输入流：协议层只负责编码，发包由调用方做（125Hz，与 XInput 一致） */
-    if (gip_is_ready() && !gip_control_pending() && (now - gip_input_ms) >= 100) {
+    if (gip_is_ready() && !gip_control_pending() && (now - gip_input_ms) >= 10) {
         u8 pkt[64];
         u16 n;
 
@@ -318,14 +318,10 @@ void usb_start(const usb_dev usbfd, u32 class)
         gip_log_ms = 0;
         gip_input_ms = 0;
         if (!gip_tick_timer) {
-            if (!gip_input_task_created) {
-            gip_input_task_created = 1;
-            if (task_create(gip_input_task, NULL, "gip_input")) {
-                log_error("gip_input task create failed");
-            } else {
-                log_info("GIP input task created (500Hz)");
-            }
-        }
+            /* 注意：不要在这里起“delay_us 轮询发送任务”。
+         * 实测 delay_us() 会长时间关中断，直接把 ISO OUT 音频拖死（手柄无声），
+         * 而 GIP 输入速率本来也被主机轮询限制在 ~110/s，收益为负。
+         * 输入上报继续由 gip_tick_cb（sys_timer，10ms=100Hz）驱动。*/
         gip_tick_timer = sys_timer_add(NULL, gip_tick_cb, 1);   /* 1ms 轮询，对齐 BL616 GIP */
         }
     } else if (class == 0) {
