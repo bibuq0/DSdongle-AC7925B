@@ -86,6 +86,9 @@ void ds5_hid_input_report(const u8* packet, u16 size)
         return;
     }
 
+    /* 非麦克风的 0x31 状态帧：GIP 模式下转发一帧 GIP 输入（内部限速 500Hz）*/
+    ds5_usb_gip_input_kick();
+
     (void)packet;
     (void)size;
 
