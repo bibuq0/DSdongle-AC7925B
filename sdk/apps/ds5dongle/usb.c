@@ -97,6 +97,31 @@ static void gip_rumble_flush(u32 now_ms)
     ds5_report_send_state(&st);
 }
 
+/* GIP 输入帧发送。BL616 在 IN 完成中断里接着发下一帧（链式），
+ * 这样速率由主机轮询（1ms）决定；sys_timer 最小只有 10ms，做不到 1000Hz。*/
+static void gip_input_send_now(void)
+{
+    u8 pkt[64];
+    u16 n;
+
+    if (!ds5_usb_gip_mode || !gip_is_ready() || gip_control_pending()) {
+        return;
+    }
+    if (!custom_hid_get_ready(1)) {
+        return;
+    }
+    n = gip_get_input_packet(pkt);
+    if (!n) {
+        return;
+    }
+    gip_in_try++;
+    if (gip_send_cb(pkt, n)) {
+        gip_in_ok++;
+    } else {
+        gip_in_fail++;
+    }
+}
+
 static void gip_tick_cb(void *priv)
 {
     u32 now = sys_timer_get_ms();
@@ -138,27 +163,21 @@ static void gip_tick_cb(void *priv)
 
     gip_tick(now);
 
-    /* GIP 输入流：协议层只负责编码，发包由调用方做（125Hz，与 XInput 一致） */
-    if (gip_is_ready() && !gip_control_pending() && (now - gip_input_ms) >= 1) {
-        u8 pkt[64];
-        u16 n;
-
+    /* 兜底：链式发送中断时（例如端点忙被跳过），这里每 10ms 补一帧 */
+    if ((now - gip_input_ms) >= 10) {
         gip_input_ms = now;
-        n = gip_get_input_packet(pkt);
-        if (n) {
-            gip_in_try++;
-            if (gip_send_cb(pkt, n)) {
-                gip_in_ok++;
-            } else {
-                gip_in_fail++;
-            }
-        }
+        gip_input_send_now();
     }
 }
 
 
 static void custom_hid_tx_handler(const usb_dev usb_id)
 {
+    if (ds5_usb_gip_mode) {
+        /* IN 完成 → 立刻排队下一帧（对齐 BL616 的链式发送）*/
+        gip_input_send_now();
+        return;
+    }
     ds5_usb_tx_done();
 }
 

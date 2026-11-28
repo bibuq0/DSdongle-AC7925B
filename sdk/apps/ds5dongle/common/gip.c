@@ -1155,7 +1155,8 @@ static void rumble_report(const uint8_t *d, uint32_t len)
      * 50-char line is ~4 ms of blocking UART; that delay itself made the
      * 100 ms limiter fire on every packet (3.21.97 field log).  Debug only --
      * the payload still goes to out_cb every time. */
-    log_debug("rumble mask=0x%02x LT=%u RT=%u L=%u R=%u d=%u off=%u rep=%u",
+    if (0)
+        log_debug("rumble mask=0x%02x LT=%u RT=%u L=%u R=%u d=%u off=%u rep=%u",
               motors, lt, rt, left, right, duration, delay, repeat);
 
     /* Hand the BT side the same 8-byte shape the XUSB persona produces, so the
@@ -1232,7 +1233,8 @@ static void parse_rx(void)
     {
         uint8_t cid = opts & GIP_CID_MASK;
 
-    log_debug("RX cmd=0x%02x opts=0x%02x cid=%u len=%u off=%u",
+    if (0)
+        log_debug("RX cmd=0x%02x opts=0x%02x cid=%u len=%u off=%u",
               cmd, opts, (unsigned)cid, (unsigned)plen, (unsigned)chunk_off);
 
     if (!host_talked) {
