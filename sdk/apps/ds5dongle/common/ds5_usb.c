@@ -67,6 +67,7 @@ static void hid_interval_apply(u8 mode)
  * 250/500/1000Hz 分别按 32/16/8（HS）或 4/2/1（FS）个 SOF 发送一次。*/
 static volatile u32 hid_sof_cnt;
 static volatile u32 hid_sof_hit;    /* 节拍命中次数（诊断）*/
+static volatile u32 hid_tick_evt;   /* 节拍事件计数（任务侧轮询用）*/
 static volatile u32 hid_sof_rate = 8000;      /* 每秒 SOF 数，用于统计与自检 */
 static u32 hid_sof_win;
 
@@ -92,7 +93,7 @@ void ds5_usb_sof_handler(struct usb_device_t *usb_device, u32 ep, u32 frame)
     }
     if ((hid_sof_cnt % div) == 0) {
         hid_sof_hit++;
-        os_sem_post(&hid_tick_sem);
+        hid_tick_evt++;          /* 无锁计数：任务侧轮询，避免 ISR 里 os_sem_post 不可靠 */
     }
 }
 
@@ -148,9 +149,6 @@ void ds5_usb_set_poll_rate(u8 mode)
 void ds5_usb_input_dirty(void)
 {
     s_input_dirty = 1;
-    if (s_rate_mode == DS5_RATE_REALTIME) {
-        os_sem_post(&hid_tick_sem);     /* 实时档：有新输入立即唤醒 */
-    }
 }
 
 void ds5_usb_tx_done(void)
@@ -168,20 +166,28 @@ static void ds5_hid_report_task(void* priv)
             continue;
         }
 
+        static u32 tick_seen;
+
         if (s_rate_mode == DS5_RATE_REALTIME)
         {
             /* 实时档：手柄上来一帧就上报一帧 */
-            os_sem_pend(&hid_tick_sem, 1);
             if (!s_input_dirty)
             {
+                delay_us(200);
                 continue;
             }
             s_input_dirty = 0;
         }
         else
         {
-            /* 固定档：按节拍重复上报缓存状态（BL616 的做法，主机侧回报率由这里决定） */
-            os_sem_pend(&hid_tick_sem, 1);
+            /* 固定档：轮询 SOF 节拍计数（ISR 里投信号量在跨核场景下不可靠），
+             * 200us 轮询一次，对 1kHz 档也有足够分辨率。*/
+            if (hid_tick_evt == tick_seen)
+            {
+                delay_us(200);
+                continue;
+            }
+            tick_seen = hid_tick_evt;
         }
 
         ds5_report_state_copy(state_data + 1, 63);
