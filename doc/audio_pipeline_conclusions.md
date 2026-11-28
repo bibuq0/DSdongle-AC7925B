@@ -213,3 +213,19 @@ BL616 的做法是 `mic_status_pending` → 每周期按 `mic_enabled` 下发 `0
    避免任何会关中断的忙等；
 2. 核对 GIP IN 端点描述符 `bInterval` 是否被主机按 4ms/8ms 使用；
 3. GIP 麦克风 ISO IN 仍受 SDK `usb_g_iso_write()` 除零限制。
+
+### 11.6 GIP 速率与音频的最终定论（2026-11-28 收尾）
+
+| 实验 | 数据 | 结论 |
+|---|---|---|
+| GIP IN 端点 `bInterval` 1 → 4 | `in=` 仍 ~100/s | **主机（xboxgip）不按描述符 bInterval 节流**，改它无效 |
+| GIP 模式注册 SOF 中断（`usb_g_set_sof_hander` + `usb_sof_isr_reg`） | `sof=0` 全程为 0 | 该注册在 GIP 全速形态下不生效（与 DS 模式路径不同） |
+| 2 kHz `delay_us(500)` 空转任务发送 | 音频全断 | `delay_us()` 长时间关中断，拖死 ISO OUT |
+| IN 完成中断里发送 | 音频全断，且仅 20/s | 中断里不能进 USB 发送 |
+| `sys_timer` 10ms 回调（任务上下文）发送 | **音频正常**，~100/s | 当前采用 |
+
+结论：
+- GIP 可用状态 = 枚举 / 按键 / 震动 / **扬声器有声** / 输入 ~100Hz；
+- 输入速率上限由主机驱动决定（本机 ~110/s），与我们的发送能力无关（`fail` 不增长）；
+- 想进一步提升需对照真机 XGIP 描述符做接口/报告结构对齐，属独立课题；
+- GIP 麦克风 ISO IN 仍受 SDK `usb_g_iso_write()` 除零限制。
