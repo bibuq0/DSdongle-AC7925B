@@ -100,8 +100,12 @@ static void gip_rumble_flush(u32 now_ms)
     gip_rumble_sent_r = r;
 
     memset(&st, 0, sizeof(st));
-    st.EnableRumbleEmulation = 1;
+    /* 与 BL616 xinput_rumble_to_set_state() 完全一致：
+     *   flags0 = HAPTICS_SELECT  -> UseRumbleNotHaptics
+     *   flags2 |= ENABLE_IMPROVED_RUMBLE -> EnableImprovedRumbleEmulation
+     * 不置 EnableRumbleEmulation（旧仿真：幅度偏大、0-255 变化时重新起振 → 卡顿）。*/
     st.UseRumbleNotHaptics = 1;
+    st.EnableImprovedRumbleEmulation = 1;
     st.RumbleEmulationLeft = l;
     st.RumbleEmulationRight = r;
     ds5_report_send_state(&st);
