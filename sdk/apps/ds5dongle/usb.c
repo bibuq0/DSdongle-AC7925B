@@ -265,7 +265,10 @@ void usb_start(const usb_dev usbfd, u32 class)
     if (!ds5_usb_gip_mode) {
         ds5_usb_init();
         ds5_usb_stealth_reset();   /* 枚举后先吞掉主机的前几个初始输出帧 */
-        usb_g_set_sof_hander(usbfd, 0, ds5_usb_sof_handler);  /* 回报率节拍改用 SOF */
+        /* 回报率节拍用 SOF：先挂到 HID IN 端点槽位，再开启 SOF 中断
+         * （只调 usb_g_set_sof_hander 不会触发，必须 usb_sof_isr_reg 打开中断）*/
+        usb_g_set_sof_hander(usbfd, CUSTOM_HID_EP_IN | USB_DIR_IN, ds5_usb_sof_handler);
+        usb_sof_isr_reg(usbfd, 3, 0);
     }
     custom_hid_set_tx_hook(usbfd, custom_hid_tx_handler);
     /* GIP 模式音频走厂商 ISO（接口 1），不经 UAC */
