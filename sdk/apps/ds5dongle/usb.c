@@ -331,6 +331,10 @@ void gip_audio_pcm_out(const s16 *lr, u32 frames)
     ds5_audio_rx((u8 *)buf, frames * 8);
 }
 
+/* 主机下发的麦克风增益（Q8，256 = 1.0）。DS 模式下 UAC 的 SET_CUR 音量
+ * 需要设备侧应用；GIP 模式由微软驱动在主机侧处理，不需要这里。*/
+static volatile s16 s_mic_gain = 256;
+
 static int uac_mic_tx_handler(void *priv, void *data, int size)
 {
     /* UAC1 麦克风：48kHz / 16bit / 2ch，每毫秒 48 帧 = 192 字节。
@@ -350,6 +354,13 @@ static int uac_mic_tx_handler(void *priv, void *data, int size)
     got = gip_mic_take_48k(mono, frames);
     for (i = 0; i < frames; i++) {
         s16 v = (i < got) ? mono[i] : 0;
+        s32 g = ((s32)v * s_mic_gain) >> 8;      /* 主机音量滑条 */
+        if (g > 32767) {
+            g = 32767;
+        } else if (g < -32768) {
+            g = -32768;
+        }
+        v = (s16)g;
         out[i * 2 + 0] = v;
         out[i * 2 + 1] = v;
     }
@@ -536,6 +547,18 @@ int usb_audio_event_handler(void *evt)
          * （表现为“有效回报率”掉到 600 且关麦后不恢复）。*/
         ds5_bt_mic_status(0);
         break;
+    case USB_AUDIO_SET_MIC_VOL: {
+        /* 主机下发的麦克风音量：多数主机给百分比(0~100)，
+         * 也可能是 1/256dB 定点。超过 100 时按"未变化"处理，避免误放大。*/
+        int v = (int)((u32)value & 0xffff);
+        if (v <= 100) {
+            s_mic_gain = (s16)((v * 256) / 100);
+            log_info("USB_AUDIO_SET_MIC_VOL : %d%% -> gain %d", v, (int)s_mic_gain);
+        } else {
+            log_info("USB_AUDIO_SET_MIC_VOL : raw %d (ignored)", v);
+        }
+        break;
+    }
     case USB_AUDIO_SET_PLAY_VOL:
             int l = (int)((u32)value & 0xffff);
             int r = (int)(((u32)value >> 16) & 0xffff);
