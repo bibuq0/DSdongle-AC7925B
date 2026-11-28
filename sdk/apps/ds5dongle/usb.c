@@ -228,12 +228,25 @@ static void gip_tick_cb(void *priv)
 
     gip_tick(now);
 
-    /* 每 2 秒重发喇叭音量状态：确保拔掉耳机后内置喇叭可用 */
+    /* 对齐 BL616：
+     * 1) 音频流开始（收到第一个 ISO OUT 包）时下发一次喇叭/耳机音量状态；
+     * 2) 主机音量变化时再下发一次。
+     * 不再定时刷，触发点与 BL616 的 usbd_audio_open / usbd_audio_set_volume 对应。*/
     if (gip_is_ready()) {
-        static u32 gip_vol_ms;
-        if (!gip_vol_ms || (u32)(now - gip_vol_ms) >= 2000) {
-            gip_vol_ms = now;
+        static u8 vol_sent, last_vol;
+        extern void gip_get_headset_volume(uint8_t *vol, uint8_t *muted);
+
+        if (!vol_sent && g_ds5_audio_rx_bytes) {
+            vol_sent = 1;
             gip_speaker_state_send();
+        }
+        {
+            uint8_t hv = 0, hm = 0;
+            gip_get_headset_volume(&hv, &hm);
+            if (vol_sent && hv != last_vol) {
+                last_vol = hv;
+                gip_speaker_state_send();
+            }
         }
     }
 
