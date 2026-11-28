@@ -104,6 +104,9 @@ static void gip_rumble_flush(u32 now_ms)
 /* GIP 输入发送：必须任务上下文调用（中断里发会破坏 ISO OUT 音频）。*/
 static void gip_input_send_now(void)
 {
+    /* GIP 驱动上限 500Hz：超过会破坏驱动（实测 1000Hz 时扬声器断流）。*/
+    static u32 last_ms;
+    u32 now = sys_timer_get_ms();
     static u8 last[64];
     static u16 last_n;
     u8 pkt[64];
@@ -112,6 +115,10 @@ static void gip_input_send_now(void)
     if (!gip_is_ready() || gip_control_pending() || !custom_hid_get_ready(1)) {
         return;
     }
+    if (last_ms && (u32)(now - last_ms) < 2) {
+        return;                     /* 500Hz 上限 */
+    }
+    last_ms = now;
     n = gip_get_input_packet(pkt);
     if (n) {
         memcpy(last, pkt, n);
