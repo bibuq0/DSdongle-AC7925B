@@ -126,7 +126,21 @@ static void ds5_hid_report_task(void* priv)
 
         u32 len = custom_hid_tx_data(1, state_data, sizeof(state_data));
 
-        if (len != sizeof(state_data))
+        if (len == sizeof(state_data))
+        {
+            /* 设备侧实际发送速率（每秒一条），用于和主机测得的回报率核对 */
+            static u32 tx_n, tx_ms;
+            u32 now_ms = sys_timer_get_ms();
+            tx_n++;
+            if (!tx_ms) {
+                tx_ms = now_ms;
+            } else if ((u32)(now_ms - tx_ms) >= 1000) {
+                log_info("hid tx/s=%u mode=%u", (unsigned)tx_n, (unsigned)s_rate_mode);
+                tx_n = 0;
+                tx_ms = now_ms;
+            }
+        }
+        else
         {
             os_time_dly(1); // 失败后退让，避免连续重试
             log_error("HID report data size mismatch: %d", len);
