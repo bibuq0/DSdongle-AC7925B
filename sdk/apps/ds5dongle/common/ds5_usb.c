@@ -48,12 +48,13 @@ u8 ds5_hid_interval_hs;
 
 static void hid_interval_apply(u8 mode)
 {
-    /* 统一全速：bInterval 单位 = 1ms
-     *   250Hz -> 4ms(4)  500Hz -> 2ms(2)  1000Hz/实时 -> 1ms(1) */
+    /* DS 走高速（UAC 麦克风上行需要高速等时带宽）；
+     * HS bInterval = 2^(N-1)*125us：250Hz->5  500Hz->4  1000Hz/实时->3 */
+    ds5_hid_interval_fs = 0;
     switch (mode) {
-    case 0:  ds5_hid_interval_fs = 4; ds5_hid_interval_hs = 5; break;
-    case 1:  ds5_hid_interval_fs = 2; ds5_hid_interval_hs = 4; break;
-    default: ds5_hid_interval_fs = 1; ds5_hid_interval_hs = 3; break;
+    case 0:  ds5_hid_interval_hs = 5; break;
+    case 1:  ds5_hid_interval_hs = 4; break;
+    default: ds5_hid_interval_hs = 3; break;
     }
 }
 
