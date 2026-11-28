@@ -164,7 +164,9 @@ static void ds5_hid_report_task(void* priv)
         if (!custom_hid_get_ready(1))
         {
             s_ready_fail++;
-            os_sem_pend(&hid_tx_sem, 1); // 发送完成时唤醒，超时后重查配置/端点状态
+            /* 用 100us 轮询代替 10ms 信号量等待：一旦主机取走上一包就立刻继续，
+             * 否则高回报率下会被 10ms 超时拖成大台阶（实测 500Hz 会掉到 100）。*/
+            delay_us(100);
             continue;
         }
 
