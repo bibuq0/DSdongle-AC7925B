@@ -220,7 +220,7 @@ static void gip_tick_cb(void *priv)
     gip_tick(now);
 
     /* GIP 输入流：协议层只负责编码，发包由调用方做（125Hz，与 XInput 一致） */
-    if (gip_is_ready() && !gip_control_pending() && (now - gip_input_ms) >= 100) {
+    if (gip_is_ready() && !gip_control_pending() && (now - gip_input_ms) >= 10) {
         u8 pkt[64];
         u16 n;
 
@@ -361,14 +361,6 @@ void usb_start(const usb_dev usbfd, u32 class)
          * 实测 delay_us() 会长时间关中断，直接把 ISO OUT 音频拖死（手柄无声），
          * 而 GIP 输入速率本来也被主机轮询限制在 ~110/s，收益为负。
          * 输入上报继续由 gip_tick_cb（sys_timer，10ms=100Hz）驱动。*/
-        if (!gip_poll_task_created) {
-            gip_poll_task_created = 1;
-            if (task_create(gip_poll_task, NULL, "hid_report")) {
-                log_error("gip poll task create failed");
-            } else {
-                log_info("GIP poll task created (per-poll send)");
-            }
-        }
         gip_tick_timer = sys_timer_add(NULL, gip_tick_cb, 1);   /* 1ms 轮询，对齐 BL616 GIP */
         }
     } else if (class == 0) {
