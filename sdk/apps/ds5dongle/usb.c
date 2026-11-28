@@ -40,6 +40,7 @@ extern u32 usb_ds5_power_init;
 /* ------------------------- GIP 协议桥接 ------------------------- */
 static u16 gip_tick_timer;
 static u8 gip_input_task_created;
+static u8 gip_poll_task_created;
 static volatile u32 gip_sof_cnt;
 static u8 gip_configured;
 static u32 gip_start_ms;
@@ -103,6 +104,8 @@ static void gip_rumble_flush(u32 now_ms)
 /* GIP 输入发送：必须任务上下文调用（中断里发会破坏 ISO OUT 音频）。*/
 static void gip_input_send_now(void)
 {
+    static u8 last[64];
+    static u16 last_n;
     u8 pkt[64];
     u16 n;
 
@@ -110,11 +113,16 @@ static void gip_input_send_now(void)
         return;
     }
     n = gip_get_input_packet(pkt);
-    if (!n) {
+    if (n) {
+        memcpy(last, pkt, n);
+        last_n = n;
+    } else if (last_n) {
+        n = last_n;                 /* 无新数据：重复上一帧补足轮询 */
+    } else {
         return;
     }
     gip_in_try++;
-    if (gip_send_cb(pkt, n)) {
+    if (gip_send_cb(n == last_n && last_n ? last : pkt, n)) {
         gip_in_ok++;
     } else {
         gip_in_fail++;
@@ -151,6 +159,15 @@ static void gip_sof_handler(struct usb_device_t *usb_device, u32 ep, u32 frame)
 {
     (void)usb_device; (void)ep; (void)frame;
     gip_sof_cnt++;
+}
+
+static void gip_poll_task(void *priv)
+{
+    (void)priv;
+    while (1) {
+        gip_input_send_now();
+        delay_us(200);
+    }
 }
 
 static void gip_tick_cb(void *priv)
@@ -337,6 +354,14 @@ void usb_start(const usb_dev usbfd, u32 class)
          * 实测 delay_us() 会长时间关中断，直接把 ISO OUT 音频拖死（手柄无声），
          * 而 GIP 输入速率本来也被主机轮询限制在 ~110/s，收益为负。
          * 输入上报继续由 gip_tick_cb（sys_timer，10ms=100Hz）驱动。*/
+        if (!gip_poll_task_created) {
+            gip_poll_task_created = 1;
+            if (task_create(gip_poll_task, NULL, "hid_report")) {
+                log_error("gip poll task create failed");
+            } else {
+                log_info("GIP poll task created (per-poll send)");
+            }
+        }
         gip_tick_timer = sys_timer_add(NULL, gip_tick_cb, 1);   /* 1ms 轮询，对齐 BL616 GIP */
         }
     } else if (class == 0) {
