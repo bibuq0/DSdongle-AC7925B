@@ -730,6 +730,15 @@ void bt_hid_interrupt_send(const u8 *data, u16 size)
     fill_output_report_checksum(pkt.data + 1, size);
     pkt.len = 1 + size;
     pkt.ts_ms = sys_timer_get_ms();
+
+    /* 对齐 BL616（bt_hid_host.c「FIFO full: drop oldest frame」）：
+     * 0x31 状态包与 0x39 音频包共用这个 10 深队列，队列满时**丢最旧**，
+     * 保证新包（尤其是 547B 的音频）永远能进队。
+     * 之前是 push 失败直接返回，震动包一多就把音频包饿死 → 扬声器无声。*/
+    if (queue_count(&interrupt_queue) >= 10)
+    {
+        queue_pop(&interrupt_queue, NULL);
+    }
     if (!queue_push(&interrupt_queue,&pkt))
     {
         log_error("bt_hid_interrupt_send queue push failed");
