@@ -28,6 +28,8 @@ extern void ds5_bt_mic_status(int enable);
 #define GIP_MIC_RING        1920    /* 40ms @ 48kHz 单声道（4 帧 Opus，与 BL616 一致）*/
 
 static s16 s_mic_ring[GIP_MIC_RING];
+static s16 s_h1, s_h2, s_h3, s_h4;   /* 抽取 FIR 历史 */
+static volatile u32 s_mic_under;     /* ISO IN 取不到麦克风数据的次数 */
 static volatile u32 s_mic_wr;
 static volatile u32 s_mic_rd;
 
@@ -81,16 +83,30 @@ static u32 gip_mic_take(s16 *out, u32 n, u32 decim)
     if (!decim || avail < need) {
         return 0;
     }
-    for (i = 0; i < n; i++) {
-        s32 acc = 0;
-        for (j = 0; j < decim; j++) {
-            acc += s_mic_ring[rd];
-            rd++;
-            if (rd >= GIP_MIC_RING) {
-                rd = 0;
-            }
+    if (decim == 2) {
+        /* 48k -> 24k：5 抽头低通 [1,3,4,3,1]/12，抑制混叠（盒式平均太弱） */
+        s16 h1 = s_h1, h2 = s_h2, h3 = s_h3, h4 = s_h4;
+        for (i = 0; i < n; i++) {
+            s16 x0 = s_mic_ring[rd]; rd++; if (rd >= GIP_MIC_RING) rd = 0;
+            s16 x1 = s_mic_ring[rd]; rd++; if (rd >= GIP_MIC_RING) rd = 0;
+            s32 acc = (s32)h4 + 3 * (s32)h3 + 4 * (s32)h2 + 3 * (s32)h1 + (s32)x0;
+            out[i] = (s16)(acc / 12);
+            h4 = h3; h3 = h2; h2 = h1; h1 = x0;
+            (void)x1;
         }
-        out[i] = (s16)(acc / (s32)decim);
+        s_h1 = h1; s_h2 = h2; s_h3 = h3; s_h4 = h4;
+    } else {
+        for (i = 0; i < n; i++) {
+            s32 acc = 0;
+            for (j = 0; j < decim; j++) {
+                acc += s_mic_ring[rd];
+                rd++;
+                if (rd >= GIP_MIC_RING) {
+                    rd = 0;
+                }
+            }
+            out[i] = (s16)(acc / (s32)decim);
+        }
     }
     s_mic_rd = rd;
     return n;
@@ -193,6 +209,7 @@ static void gip_audio_fill_in(struct usb_device_t *usb_device)
     d[5] = (u8)(flow >> 8);
     if (!gip_mic_take(mic, GIP_ISO_CAP_SAMPLES, 2)) {
         memset(mic, 0, sizeof(mic));                  /* 麦克风未激活时发静音 */
+        s_mic_under++;
     }
     memcpy(&d[6], mic, sizeof(mic));
     memset(&d[GIP_ISO_IN_PKT], 0, GIP_ISO_IN_MPS - GIP_ISO_IN_PKT);   /* 补零到端点最大包 */
@@ -319,4 +336,9 @@ u8 gip_audio_alt1_active(void)
 u32 gip_audio_in_pkts(void)
 {
     return s_in_pkts;
+}
+
+u32 gip_audio_mic_under(void)
+{
+    return s_mic_under;
 }

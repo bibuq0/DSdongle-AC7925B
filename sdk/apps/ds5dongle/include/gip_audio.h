@@ -41,6 +41,9 @@ u8 gip_audio_alt1_active(void);
 /* 已发送的 GIP ISO IN（麦克风）包数 */
 u32 gip_audio_in_pkts(void);
 
+/* ISO IN 因取不到麦克风数据而发静音的累计次数（诊断用） */
+u32 gip_audio_mic_under(void);
+
 /* 取 48kHz 单声道麦克风采样（UAC1 麦克风 TX 用），返回实际取得的点数 */
 u32 gip_mic_take_48k(s16 *out, u32 n);
 
