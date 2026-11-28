@@ -23,7 +23,7 @@
 
 | 文档 | 内容 | 什么时候读 |
 |---|---|---|
-| [`jieli_iso_in_question.md`](jieli_iso_in_question.md) | 设备模式 ISO IN 端点在 SDK `usb_g_iso_write()` 中除零的原因与复现步骤（GIP 麦克风的阻塞点） | 要解决 GIP 麦克风 |
+| [`jieli_iso_in_question.md`](jieli_iso_in_question.md) | 设备模式 ISO IN 除零的**完整答案**（§8）：ep 参数不能带 DIR 位 + `0x39` 开麦位；含正确调用序列 | 维护 GIP 麦克风 / ISO IN |
 | [`isd_download_device_detection_analysis.md`](isd_download_device_detection_analysis.md) | 本机 `isd_download` 识别不到设备的原因与排查 | 烧录失败 |
 
 ## 四、当前结论速记
@@ -46,9 +46,15 @@
 250 / 500 / 1000 / 实时四档均实测通过；音频、麦克风、震动、灯效、电量完整。
 与 BL616 的差异见 `ds_mode_bl616_alignment.md`。
 
+### GIP 模式（定版 2026-11-29）
+
+厂商 GIP + ISO 音频：音频输出、**麦克风上行**、震动、~500 Hz 输入全部通过。
+麦克风要点见 `sdk/apps/ds5dongle/README.md` 的"GIP 麦克风要点"与
+`audio_pipeline_conclusions.md` §11.14。
+
 ### 分支
 
 | 分支 | 用途 |
 |---|---|
-| `main` | 主线（GIP 基线 `941bc4d` + 文档） |
+| `main` | 主线（当前定版 `e16fb7b`，tag `v9.5`） |
 | `backup/gip-experiments` | 2026-11-28 所有 GIP 实验（含失败方案），供对照取回 |

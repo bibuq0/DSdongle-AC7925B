@@ -48,7 +48,7 @@
 | 扬声器 | ✅ 有声 |
 | 回报率 | ✅ ~500 Hz |
 | 震动 | ⚠️ 可用但偏顿（10–25 ms 延迟） |
-| 麦克风上行（ISO IN） | ❌ 受 SDK `usb_g_iso_write()` 除零限制 |
+| 麦克风上行（ISO IN） | ✅ 已支持（见下方"GIP 麦克风要点"） |
 
 > GIP 必须**全速**（`usb_ds5_power_init = 0x40`）：高速下 1 ms 帧变微帧，48 kHz 音频节拍被除以 1000。
 
@@ -138,3 +138,23 @@ sdk/apps/ds5dongle/
 ## 九、许可
 
 本工程基于杰理 AC792N SDK（Apache-2.0，见根目录 `LICENSE`），应用层代码同样以 Apache-2.0 发布。
+
+## GIP 麦克风要点（2026-11-29 定版）
+
+1. **`usb_g_iso_write()` 的端点参数必须去掉 DIR 位**：传 `EP & 0x0F`（如 `3`），
+   不能传 `0x83`——库内用它做数组下标，带 DIR 位会越界除零复位。配置类 API
+   （`usb_g_ep_config` / `usb_enable_ep` / `usb_g_set_intr_hander`）则要带
+   `USB_DIR_IN`，两者约定不同。
+2. **开麦位在 `0x39` 音频头 `pkt[4]`**（0x7F=开 / 0x7E=关），不是单独的 `0x32`。
+   GIP 模式没有 UAC 事件，`gip_audio_set_alt(1)` 里必须调
+   `ds5_report_set_mic_enabled(1)`，否则扬声器一出声手柄就停发麦克风帧（只推约 2 秒）。
+3. 48k→24k 抽取用 5 抽头 FIR `[1,3,4,3,1]/12`（盒式平均抗混叠不足，会有沙沙声）。
+
+## 已知限制
+
+- **模式切换后手柄约 5 秒关机**：杰理栈无法在应用层发出有效的 HCI Disconnect，
+  手柄只能等自身关机倒计时（详见 `doc/audio_pipeline_conclusions.md` §11.13）。
+- **Steam 显示 "Xbox One"**：USB PID 为 `045E:0B12`（Xbox One 系），Steam 按 PID 归类。
+  改 `0x0B13` 可显示 Series X，但无功能收益，已回退保持 `0B12`。
+- **GIP 模式麦克风音量由主机驱动处理**：DS 模式走设备侧 UAC 增益（已实现，
+  `SET_MIC_VOL` → Q8 增益，带每秒 `MIC level peak=… gain=…` 诊断日志）。
