@@ -25,6 +25,13 @@ static u16 s_rate_timer;
 /* 输入上报"有新数据才发"（仅实时档位用）：controller 每次上报输入时置位 */
 static volatile u8 s_input_dirty;
 static volatile u32 s_ready_fail;   /* 端点忙次数（诊断）*/
+static volatile u8  s_mic_was_opened;  /* 曾开过麦克风：降速后自动恢复 */
+static volatile u8  s_resync_pending;  /* 需要做一次 USB 重新枚举 */
+
+void ds5_usb_note_mic_opened(void)
+{
+    s_mic_was_opened = 1;
+}
 
 /* 回报率档位（对标 BL616 的 polling rate 三档 + 实时档）
  *   0 = 250 Hz（默认，BL616 CFG_DEFAULT_POLLING_RATE_MODE=0）
@@ -161,6 +168,17 @@ static void ds5_hid_report_task(void* priv)
 {
     while (1)
     {
+        if (s_resync_pending)
+        {
+            s_resync_pending = 0;
+            s_mic_was_opened = 0;
+            log_info("USB re-enum for rate recovery");
+            usb_pause(1);
+            usb_start(1, 0);
+            delay_us(2000);
+            continue;
+        }
+
         if (!custom_hid_get_ready(1))
         {
             s_ready_fail++;
@@ -209,6 +227,20 @@ static void ds5_hid_report_task(void* priv)
             } else if ((u32)(now_ms - tx_ms) >= 1000) {
                 log_info("hid tx/s=%u busy/s=%u mode=%u", (unsigned)tx_n,
                          (unsigned)s_ready_fail, (unsigned)s_rate_mode);
+
+                /* 麦克风场景：Windows 不切 alt=0 时 USB 带宽不释放，回报率回不到高位。
+                 * 对齐 BL616 关流恢复的效果：开过麦克风且明显降速时，
+                 * 做一次 USB 重新枚举让主机重新分配带宽。*/
+                if (!s_resync_pending && s_mic_was_opened &&
+                    s_rate_mode != DS5_RATE_REALTIME) {
+                    u32 target = (s_rate_mode == 0) ? 250u :
+                                 ((s_rate_mode == 1) ? 500u : 1000u);
+                    if (tx_n < (target * 3) / 4) {
+                        s_resync_pending = 1;
+                        log_info("rate low (%u/%u), schedule USB re-enum",
+                                 (unsigned)tx_n, (unsigned)target);
+                    }
+                }
                 s_ready_fail = 0;
                 tx_n = 0;
                 tx_ms = now_ms;

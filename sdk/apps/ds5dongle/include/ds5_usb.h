@@ -23,4 +23,6 @@ void ds5_usb_set_poll_rate(u8 mode);
 /* SOF 回调：回报率节拍的真实时间基（usb_start 里注册） */
 void ds5_usb_sof_handler(struct usb_device_t *usb_device, u32 ep, u32 frame);
 
+void ds5_usb_note_mic_opened(void);   /* 记录麦克风曾打开（降速恢复用）*/
+
 #endif //SDK_DS5_USB_H
