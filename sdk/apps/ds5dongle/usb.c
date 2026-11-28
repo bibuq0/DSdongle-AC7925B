@@ -174,8 +174,16 @@ static void gip_tick_cb(void *priv)
 static void custom_hid_tx_handler(const usb_dev usb_id)
 {
     if (ds5_usb_gip_mode) {
-        /* IN 完成 → 立刻排队下一帧（对齐 BL616 的链式发送）*/
-        gip_input_send_now();
+        /* IN 完成 → 链式续发下一帧。
+         * GIP 驱动（Windows xboxgip）理论上限 500Hz，且 1000Hz 会把
+         * CPU/USB 带宽吃满导致厂商 ISO 扬声器断流，这里按 2ms 限速。*/
+        static u32 isr_ms;
+        u32 now = sys_timer_get_ms();
+
+        if (!isr_ms || (u32)(now - isr_ms) >= 2) {
+            isr_ms = now;
+            gip_input_send_now();
+        }
         return;
     }
     ds5_usb_tx_done();
