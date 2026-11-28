@@ -201,8 +201,10 @@ static void gip_audio_fill_in(struct usb_device_t *usb_device)
     if (!s_in_seq) {
         s_in_seq = 1;
     }
-    /* 与 SDK uac1 mic_transfer 完全一致：数据已写进端点 DMA 缓冲，ptr 传 NULL */
-    usb_g_iso_write(usb_id, GIP_ISO_EP_IN, NULL, GIP_ISO_IN_MPS);
+    /* 关键：usb_g_iso_write() 的端点参数是**纯端点号（不含 DIR 位）**，
+     * 与 SDK 的 MIC_ISO_EP_IN(3) / UVC_STREAM_EP_IN(4) 用法一致。
+     * 之前误传 0x83（含 DIR），库内用它做数组下标 → 越界读到 0 → div0 复位。*/
+    usb_g_iso_write(usb_id, GIP_ISO_EP_IN & 0x0F, NULL, GIP_ISO_IN_MPS);
     s_in_pkts++;
 }
 
