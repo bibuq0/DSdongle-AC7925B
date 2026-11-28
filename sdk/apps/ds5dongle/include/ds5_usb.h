@@ -23,6 +23,4 @@ void ds5_usb_set_poll_rate(u8 mode);
 /* SOF 回调：回报率节拍的真实时间基（usb_start 里注册） */
 void ds5_usb_sof_handler(struct usb_device_t *usb_device, u32 ep, u32 frame);
 
-void ds5_usb_gip_input_kick(void);   /* GIP 模式：收到手柄输入帧时发一帧 */
-
 #endif //SDK_DS5_USB_H
