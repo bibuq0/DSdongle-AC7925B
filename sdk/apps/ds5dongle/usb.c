@@ -39,6 +39,7 @@ extern u32 usb_ds5_power_init;
 
 /* ------------------------- GIP 协议桥接 ------------------------- */
 static u16 gip_tick_timer;
+static u8 gip_input_task_created;
 static u8 gip_configured;
 static u32 gip_start_ms;
 static u32 gip_log_ms;
@@ -119,6 +120,27 @@ static void gip_input_send_now(void)
     }
 }
 
+/* GIP 输入上报任务：必须在任务上下文发送。
+ * 已实测：在 IN 完成中断里调 custom_hid_tx_data() 会破坏 ISO OUT 接收
+ * （PCM 仍在收，但手柄不出声），所以中断里只允许收，不允许发。
+ * 用 delay_us 轮询而不是 sys_timer（后者最小 10ms，只能 100Hz）。*/
+#define GIP_INPUT_PERIOD_MS 2      /* 500Hz，GIP 驱动上限 */
+
+static void gip_input_task(void *priv)
+{
+    (void)priv;
+    while (1) {
+        static u32 last_ms;
+        u32 now = sys_timer_get_ms();
+
+        if (!last_ms || (u32)(now - last_ms) >= GIP_INPUT_PERIOD_MS) {
+            last_ms = now;
+            gip_input_send_now();
+        }
+        delay_us(500);
+    }
+}
+
 static void gip_tick_cb(void *priv)
 {
     u32 now = sys_timer_get_ms();
@@ -185,17 +207,7 @@ static void gip_input_send_now(void);
 
 static void custom_hid_tx_handler(const usb_dev usb_id)
 {
-    if (ds5_usb_gip_mode) {
-        /* IN 完成 → 端点空出就发下一帧（BL616 usb_gamepad_send_raw_input 模型）。
-         * 2ms 限速 = 500Hz，对上 GIP 驱动上限；不再有第二条发送路径。*/
-        static u32 last_ms;
-        u32 now = sys_timer_get_ms();
-        if (!last_ms || (u32)(now - last_ms) >= 2) {
-            last_ms = now;
-            gip_input_send_now();
-        }
-        return;
-    }
+    /* 中断上下文只做收尾，绝不在中断里发 GIP 包（会破坏 ISO OUT 音频）。*/
     ds5_usb_tx_done();
 }
 
@@ -312,6 +324,11 @@ void usb_start(const usb_dev usbfd, u32 class)
         gip_start_ms = sys_timer_get_ms();
         gip_log_ms = 0;
         gip_input_ms = 0;
+        if (!gip_input_task_created) {
+            gip_input_task_created = 1;
+            task_create(gip_input_task, NULL, "gip_input");
+            log_info("GIP input task created (500Hz)");
+        }
         if (!gip_tick_timer) {
             gip_tick_timer = sys_timer_add(NULL, gip_tick_cb, 1);   /* 1ms 轮询，对齐 BL616 GIP */
         }
