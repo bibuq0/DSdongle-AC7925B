@@ -110,8 +110,7 @@ static u8  s_mic_q[GIP_MIC_Q_DEPTH][GIP_MIC_FRAME];
 static u8  s_mic_qlen[GIP_MIC_Q_DEPTH];
 static volatile u8 s_mic_q_head, s_mic_q_tail;
 static s16 s_mic_pcm[480];
-volatile s16 gip_pcm_peak;      /* 收到的 PCM 峰值（诊断）*/
-volatile u32 gip_pcm_out_pkts; /* 收到的 ISO OUT 包数（诊断）*/
+
 
 void gip_mic_feed(const u8 *data, u16 len)
 {
@@ -256,16 +255,6 @@ static void gip_audio_iso_out(struct usb_device_t *usb_device, u32 ep)
         return;
     }
     memcpy(lr, p + skip, frames * 4);
-    {
-        s16 pk = 0;
-        for (u32 i = 0; i < frames * 2; i++) {
-            s16 v = lr[i];
-            if (v < 0) v = (s16)-v;
-            if (v > pk) pk = v;
-        }
-        if (pk > gip_pcm_peak) gip_pcm_peak = pk;
-        gip_pcm_out_pkts++;
-    }
     s_last_flow = frames * 4;
     s_out_pkts++;
     s_out_frames += frames;
