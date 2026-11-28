@@ -72,7 +72,8 @@ static void gip_out_cb(const uint8_t *data, uint16_t len)
     gip_rumble_r = data[4];
 }
 
-/* 由 gip_tick_cb 每 5ms 调用：限速 10ms，且只在变化时下发 */
+/* 由 gip_tick_cb 调用：限速 25ms，且只在变化时下发（ERM 不需要 100Hz，
+ * 否则 78B 状态包会占满 BT 队列，把 0x39 音频挤掉导致扬声器无声）*/
 static void gip_rumble_flush(u32 now_ms)
 {
     u8 l = gip_rumble_l;
@@ -82,7 +83,7 @@ static void gip_rumble_flush(u32 now_ms)
     if (l == gip_rumble_sent_l && r == gip_rumble_sent_r) {
         return;
     }
-    if (gip_rumble_ms && (u32)(now_ms - gip_rumble_ms) < 10) {
+    if (gip_rumble_ms && (u32)(now_ms - gip_rumble_ms) < 25) {
         return;
     }
     gip_rumble_ms = now_ms;
