@@ -334,6 +334,8 @@ void gip_audio_pcm_out(const s16 *lr, u32 frames)
 /* 主机下发的麦克风增益（Q8，256 = 1.0）。DS 模式下 UAC 的 SET_CUR 音量
  * 需要设备侧应用；GIP 模式由微软驱动在主机侧处理，不需要这里。*/
 static volatile s16 s_mic_gain = 256;
+static volatile u32 s_mic_peak;     /* 本秒内的麦克风峰值（诊断）*/
+static u32 s_mic_peak_ms;
 
 static int uac_mic_tx_handler(void *priv, void *data, int size)
 {
@@ -363,9 +365,25 @@ static int uac_mic_tx_handler(void *priv, void *data, int size)
         v = (s16)g;
         out[i * 2 + 0] = v;
         out[i * 2 + 1] = v;
+        {
+            u32 a = (v < 0) ? (u32)(-v) : (u32)v;
+            if (a > s_mic_peak) {
+                s_mic_peak = a;
+            }
+        }
     }
     if (frames * 4 < (u32)size) {
         memset((u8 *)data + frames * 4, 0, (u32)size - frames * 4);
+    }
+
+    /* 诊断：每秒打印一次麦克风峰值与当前增益，滑条变化可直接在日志核对 */
+    {
+        u32 now = sys_timer_get_ms();
+        if (!s_mic_peak_ms || (u32)(now - s_mic_peak_ms) >= 1000) {
+            log_info("MIC level peak=%u gain=%d", (unsigned)s_mic_peak, (int)s_mic_gain);
+            s_mic_peak_ms = now;
+            s_mic_peak = 0;
+        }
     }
     return size;
 }
