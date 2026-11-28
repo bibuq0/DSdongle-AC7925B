@@ -385,6 +385,16 @@ void usb_start(const usb_dev usbfd, u32 class)
         class = CUSTOM_HID_CLASS;
         log_info("GIP mode: vendor gip + iso audio, full speed");
         gip_init(gip_send_cb, gip_out_cb);
+        /* GIP 模式下手柄内置喇叭默认未使能（只有插耳机才有声）。
+         * 用 DS 模式同一套状态把 AllowSpeakerVolume / VolumeSpeaker 下发一次。*/
+        {
+            extern void ds5_state_copy_volume_state(u8 *buf, u8 len);
+            extern int ds5_report_send_state_raw(u8 *buf, u8 len);
+            u8 vbuf[63];
+            ds5_state_copy_volume_state(vbuf, sizeof(vbuf));
+            ds5_report_send_state_raw(vbuf, sizeof(vbuf));
+            log_info("GIP: speaker volume state sent");
+        }
         gip_on_usb_reset();
         gip_configured = 0;
         gip_start_ms = sys_timer_get_ms();
