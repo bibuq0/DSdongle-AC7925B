@@ -53,23 +53,48 @@ static bool gip_send_cb(const uint8_t *pkt, uint16_t len)
     return custom_hid_tx_data(1, pkt, len) != 0;
 }
 
+/* GIP 震动输出：主机（Xbox 驱动）会以 3-10ms 的间隔连发 0x09。
+ * 每条都直接发一个 78B 的 BT 状态包会把 BT 发送队列打满
+ * （实测出现 bt_hid_interrupt_send queue push failed，且 0x39 音频被挤掉）。
+ * DualSense 的 ERM 震动不需要这么高的刷新率，这里做“合并 + 限速”：
+ *   gip_out_cb 只记录最新值，gip_tick_cb 每 10ms 且值变化时才真正下发。*/
+static volatile u8 gip_rumble_l, gip_rumble_r;
+static u8 gip_rumble_sent_l = 0xFF, gip_rumble_sent_r = 0xFF;
+static u32 gip_rumble_ms;
+
 static void gip_out_cb(const uint8_t *data, uint16_t len)
 {
-    /* GIP 震动输出（xin[10]）：[3]=左马达 [4]=右马达 [8]=左扳机 [9]=右扳机
-     * 先映射到 DualSense 的两个 ERM 马达，扳机 FFB 后续再做。 */
-    SetStateData st;
-
     if (len < 10) {
         return;
     }
+    /* [3]=左马达 [4]=右马达 [8]=左扳机 [9]=右扳机（扳机 FFB 后续再做）*/
+    gip_rumble_l = data[3];
+    gip_rumble_r = data[4];
+}
+
+/* 由 gip_tick_cb 每 5ms 调用：限速 10ms，且只在变化时下发 */
+static void gip_rumble_flush(u32 now_ms)
+{
+    u8 l = gip_rumble_l;
+    u8 r = gip_rumble_r;
+    SetStateData st;
+
+    if (l == gip_rumble_sent_l && r == gip_rumble_sent_r) {
+        return;
+    }
+    if (gip_rumble_ms && (u32)(now_ms - gip_rumble_ms) < 10) {
+        return;
+    }
+    gip_rumble_ms = now_ms;
+    gip_rumble_sent_l = l;
+    gip_rumble_sent_r = r;
+
     memset(&st, 0, sizeof(st));
     st.EnableRumbleEmulation = 1;
     st.UseRumbleNotHaptics = 1;
-    st.RumbleEmulationLeft = data[3];
-    st.RumbleEmulationRight = data[4];
+    st.RumbleEmulationLeft = l;
+    st.RumbleEmulationRight = r;
     ds5_report_send_state(&st);
-    log_info("GIP rumble L=%u R=%u LT=%u RT=%u",
-             data[3], data[4], data[8], data[9]);
 }
 
 static void gip_tick_cb(void *priv)
@@ -80,6 +105,9 @@ static void gip_tick_cb(void *priv)
 
     /* alt1 打开后补发麦克风 ISO IN 首包（此任务上下文写显式缓冲是安全的） */
     gip_audio_prime();
+
+    /* GIP 震动合并下发（限速 10ms，避免打满 BT 发送队列） */
+    gip_rumble_flush(now);
 
     /* 手柄对 0x32 开麦报文可能要求周期性重发：音频流活跃时每秒发一次 */
     if (gip_audio_alt1_active()) {
