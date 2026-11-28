@@ -205,15 +205,9 @@ static void gip_tick_cb(void *priv)
 
     /* 震动已改到 2ms 微秒定时器里下发（见 gip_us_cb），此处不再处理 */
 
-    /* 手柄对 0x32 开麦报文可能要求周期性重发：音频流活跃时每秒发一次 */
-    if (gip_audio_alt1_active()) {
-        static u32 mic_req_ms;
-        if (!mic_req_ms || (now - mic_req_ms) > 1000) {
-            extern void ds5_bt_mic_status(int enable);
-            mic_req_ms = now;
-            ds5_bt_mic_status(1);
-        }
-    }
+    /* 不再周期性重发 0x32：每次重发都会被手柄当作"重新开麦"，
+     * 导致麦克风 Opus 帧流被反复重置（实测 GIP 下完全收不到帧）。
+     * 只在 alt1 打开时由 gip_audio_set_alt() 发一次。*/
 
     /* 不再依赖 cfg_done：USB 启动 1 秒后直接进入 announce，发送失败由协议层重试 */
     if (!gip_configured && (now - gip_start_ms) > 1000) {
