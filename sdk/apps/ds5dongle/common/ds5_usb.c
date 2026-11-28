@@ -66,6 +66,7 @@ static void hid_interval_apply(u8 mode)
  *   FS: 每 1ms   一个 SOF -> 1000/s
  * 250/500/1000Hz 分别按 32/16/8（HS）或 4/2/1（FS）个 SOF 发送一次。*/
 static volatile u32 hid_sof_cnt;
+static volatile u32 hid_sof_hit;    /* 节拍命中次数（诊断）*/
 static volatile u32 hid_sof_rate = 8000;      /* 每秒 SOF 数，用于统计与自检 */
 static u32 hid_sof_win;
 
@@ -90,6 +91,7 @@ void ds5_usb_sof_handler(struct usb_device_t *usb_device, u32 ep, u32 frame)
         div = (hid_sof_rate > 2000) ? 8 : 1;           /* 1000Hz */
     }
     if ((hid_sof_cnt % div) == 0) {
+        hid_sof_hit++;
         os_sem_post(&hid_tick_sem);
     }
 }
@@ -102,7 +104,11 @@ static void hid_sof_rate_log(void *priv)
     hid_sof_win = hid_sof_cnt;
     if (n) {
         hid_sof_rate = n;
-        log_info("sof/s=%u mode=%u", (unsigned)n, (unsigned)s_rate_mode);
+        log_info("sof/s=%u hit/s=%u div_rate=%u mode=%u",
+                 (unsigned)n, (unsigned)hid_sof_hit,
+                 (unsigned)(n / ((s_rate_mode == 0) ? 32 : (s_rate_mode == 1) ? 16 : 8)),
+                 (unsigned)s_rate_mode);
+        hid_sof_hit = 0;
     }
 }
 
