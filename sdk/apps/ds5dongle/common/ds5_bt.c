@@ -86,6 +86,9 @@ void ds5_hid_input_report(const u8* packet, u16 size)
         return;
     }
 
+    /* GIP：手柄每来一帧非麦克风 0x31，就转发一帧 GIP 输入（BL616 模型）*/
+    ds5_usb_gip_input_kick();
+
     (void)packet;
     (void)size;
 

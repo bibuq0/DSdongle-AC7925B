@@ -140,6 +140,13 @@ static void __attribute__((unused)) gip_input_task(void *priv)
     }
 }
 
+/* BL616 模型：每收到一帧手柄 BT 输入就发一帧 GIP 输入（端点忙则跳过）。
+ * 不使用定时器、不在中断里发送。*/
+void ds5_usb_gip_input_kick(void)
+{
+    gip_input_send_now();
+}
+
 static void gip_sof_handler(struct usb_device_t *usb_device, u32 ep, u32 frame)
 {
     (void)usb_device; (void)ep; (void)frame;
@@ -189,7 +196,7 @@ static void gip_tick_cb(void *priv)
     gip_tick(now);
 
     /* GIP 输入流：协议层只负责编码，发包由调用方做（125Hz，与 XInput 一致） */
-    if (gip_is_ready() && !gip_control_pending() && (now - gip_input_ms) >= 10) {
+    if (gip_is_ready() && !gip_control_pending() && (now - gip_input_ms) >= 100) {
         u8 pkt[64];
         u16 n;
 
