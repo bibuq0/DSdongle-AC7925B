@@ -470,8 +470,10 @@ static void ds5_mode_switch_task(void)
      *    ISO IN 中断 / HID 发送会写已失效的 DMA 与端点，
      *    实测会出现“HID report data size mismatch: 0”刷屏以及
      *    “axi read reserved memory” 复位。*/
-    ds5_audio_set_suspended(1);        /* DS 音频管线 */
-    ds5_usb_hid_set_suspended(1);      /* DS HID 发送 */
+    /* 注意：音频管线**不能挂起**。GIP 模式下主机音频走 ISO OUT
+     * → gip_audio_pcm_out() → ds5_audio_rx() → speaker_proc/Opus → 0x39 送给手柄扬声器，
+     * 与 DS 模式共用同一条管线。挂起它会导致 GIP 手柄没声音。*/
+    ds5_usb_hid_set_suspended(1);      /* 只停 DS 的 HID 报告发送 */
     gip_stop_timers();                 /* GIP 输入/震动定时器 */
     gip_audio_force_close();           /* GIP ISO 端点 */
 
@@ -494,7 +496,6 @@ static void ds5_mode_switch_task(void)
     /* DS 模式：恢复 DS 管线；GIP 模式保持 DS 管线挂起 */
     if (!ds5_usb_gip_mode) {
         ds5_usb_hid_set_suspended(0);
-        ds5_audio_set_suspended(0);
     }
 
     ds5_bt_tx_resume();
