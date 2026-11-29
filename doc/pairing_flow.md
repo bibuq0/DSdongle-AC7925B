@@ -99,15 +99,35 @@ sequenceDiagram
 
 要点：重连**不需要** `new_pair`，也不需要 SSP；手柄自己开 HID 通道。
 
-## 5. 断开后自动恢复
+## 5. 断开后自动恢复（v16.5 起已对齐 BL616）
 
 ```mermaid
 flowchart TD
-    A[BT_STATUS_FIRST_DISCONNECT] --> B[bt_reset_connection：<br/>清 cid/队列/flags]
-    B --> C[bt_enable_reconnect：<br/>重开 inquiry scan + page scan]
-    C --> D{是否已配对？}
-    D -- 是 --> E[等手柄自己 Page 回来]
-    D -- 否 --> F[等下一次 inquiry/按键触发]
+    A[BT_STATUS_FIRST_DISCONNECT] --> B[bt_reset_connection：<br/>清 cid/队列/flags，复位看门狗]
+    B --> C[bt_arm_scan_window：<br/>scan_fail=0，重开 4s 回连窗口]
+    C --> D{4s 内手柄 Page 回来？}
+    D -- 是 --> E[连上（最常见）]
+    D -- 否 --> F[inquiry（6.4s）<br/>对齐 DualSense 名字则主动 Page]
+    F --> G{连上？}
+    G -- 否 --> H[retry 1/2（再 6.4s）]
+    H --> I{连上？}
+    I -- 否 --> J[inquiry stop（2 fails）<br/>只留 page scan 等待]
+    I -- 是 --> E
+    G -- 是 --> E
+```
+
+> 关键：**每次断开都要重新开窗口**。
+> 早期版本的窗口定时器是周期的（每 4s 重复），看上去“自动就会重试”；
+> 改成一次性后若不重新 arm，就会变成“只有开机那一次会 inquiry”。
+
+### 实测时序（v16.6）
+
+```
+00:00:33.865  HID closed → DISCONNECTION_COMPLETE 0x13
+00:00:37.873  page-scan window expired -> inquiry      (+4.0 s)
+00:00:44.277  INQUIRY_COMPLETE → inquiry retry 1/2   (+6.4 s)
+00:00:50.711  INQUIRY_COMPLETE → inquiry stop (2 fails)
+00:00:43.873  USB deferred disconnect → usb_pause    (+≈10 s，且仅一次)
 ```
 
 ## 6. 电源键行为（`app_main.c`）

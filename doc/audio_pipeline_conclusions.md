@@ -546,3 +546,117 @@ void ds5_mode_switch_now(u8 mode)          /* usb.c */
 
 - §11.8「快速重枚举（不重启）已被证伪」**作废**：当年失败源于端口写错 + HS->FS 速度变化；
 - §11.13「切模式手柄关机」是 `USER_CTRL_POWER_OFF` 造成的，热切换方案下根本不断链，问题不存在。
+
+### 11.17 稳定性收尾（v16.3 ~ v16.6，2026-11-29）
+
+#### 11.17.1 周期定时器踩坑（两处）
+
+`sys_timer_add()` 创建的是**周期定时器**，不是一次性。本项目踩了两次：
+
+| 位置 | 原行为 | 后果 | 修法 |
+|---|---|---|---|
+| `bt_pair_scan_timer()` | 每 4 s 重复执行 | 日志每 4 s 刷 `page-scan window expired` | 进回调先 `sys_timer_del(id); id=0;` |
+| `usb_deferred_disc_cb()` | 每 10 s 重复 `usb_pause(1)` | **`axi read reserved memory` 崩溃**（见 11.17.2） | 同上，改一次性 |
+
+#### 11.17.2 `usb_pause()` 不能在定时器回调里调用
+
+现象（v16.2 实测）：手柄断开后延迟 10 s 撤 USB，但定时器周期触发，某一次 `usb_pause(1)`
+落在**音频流仍在跑**的时刻 → 音频核继续写已拆掉的 USB → 崩溃：
+
+```
+[2-HSB] emu err msg : axi read reserved memory
+except at dev : DBG_AXI_M1, sfr addr : 0xfe0000
+system_reset...
+```
+
+修法两条：
+
+1. 定时器改一次性（见 11.17.1）；
+2. `usb_pause` 通过 `os_taskq_post_type("app_core", Q_CALLBACK, ...)` **投递到任务上下文**执行。
+
+#### 11.17.3 `usb_pause()` 是异步生效的
+
+实测：调用 `usb_pause(1)` 之后 **SOF 中断还会继续约 0.7 s**。若立刻 `usb_start()`，
+会出现"停/起重叠"的竞态。现在 `usb_pause()` 内部等待 SOF 计数连续 20 ms 不变（最多 300 ms）：
+
+```c
+u32 last = ds5_usb_sof_count();
+while (quiet_ms < 20 && waited < 300) {
+    delay_ms(2); waited += 2;
+    if (ds5_usb_sof_count() == last) quiet_ms += 2;
+    else { last = ds5_usb_sof_count(); quiet_ms = 0; }
+}
+```
+
+实测等待约 270 ms，之后 `USB_AUDIO_PLAY_CLOSE` 才出现。
+
+#### 11.17.4 链路看门狗在重连时误踢（v16.4 修）
+
+现象：手柄断开较久后重连，**连上即被踢**：
+
+```
+ENCRY_COMPLETE
+BT link watchdog: 214550 ms without input, forcing disconnect   ← 用上一会话的时间戳
+DISCONNECTION_COMPLETE: 0x16
+```
+
+原因：`s_last_input_ms` 与 `s_link_watch_armed` 跨会话残留。
+修法：新增 `bt_link_watchdog_reset()`，在 **HID Interrupt 打开**（新会话开始）和
+`bt_reset_connection()` 中调用，把基准重置为"现在"并清 armed（等真正收到输入再武装）。
+
+#### 11.17.5 断开后必须重开扫描窗口（对齐 BL616）
+
+窗口定时器改成一次性后，若**只在开机时 arm 一次**，之后每次断开都不会再 inquiry——
+只能靠手柄自己 Page 回来。对照 BL616：`scan_fail_count` 在断开时清零并重新开窗。
+
+修法：新增 `bt_arm_scan_window()`，由 `bt_reset_connection()` 调用：
+
+```c
+void bt_arm_scan_window(void)
+{
+    s_scan_fail = 0;
+    s_reconn_win = 1;
+    if (!bt_pair_scan_timer_id)
+        bt_pair_scan_timer_id = sys_timer_add(NULL, bt_pair_scan_timer, DS5_RECONNECT_WIN_MS);
+    bt_enable_reconnect();
+}
+```
+
+实测时序（v16.5/v16.6）：
+
+```
+断开 → +4.0s page-scan window expired -> inquiry
+       +10.4s INQUIRY_COMPLETE -> retry 1/2
+       +16.8s INQUIRY_COMPLETE -> inquiry stop (2 fails) -> page scan only
+```
+
+#### 11.17.6 HID 发送的"未就绪"等待要分两段
+
+`ds5_hid_report_task()` 在 `!custom_hid_get_ready(1)` 时轮询。原用 100 us，实测
+`delay_us()` 在短延时上不准确（约 10~25 us 就返回），USB 重枚举期间 `ready` 长时间为 0，
+`busy/s` 冲到 **64 万 ~ 101 万/秒**（纯空转占 CPU）。
+
+现在分两段：
+
+```c
+if (!custom_hid_get_ready(1)) {
+    s_ready_fail++;
+    if (++s_ready_streak < 200) delay_us(200);   /* 短暂波动：保持节拍 */
+    else                        os_time_dly(1);  /* 枚举中：真睡 10ms */
+    continue;
+}
+s_ready_streak = 0;
+```
+
+实测回连第一秒 `busy/s`：**101 万 → 3 千**；稳态约 800（每包约 3 次轮询，亚毫秒）。
+
+#### 11.17.7 本轮验证清单
+
+| 项 | 结果 |
+|---|---|
+| 断开后自动 inquiry（4s + 6.4s × 2） | ✅ |
+| `usb_pause` 等 SOF 停止（~270 ms） | ✅ |
+| 延迟撤 USB 只执行一次 | ✅ |
+| 重连后不被看门狗误踢 | ✅ |
+| 回连瞬间 `busy/s` | ✅ 3 千级（原 101 万） |
+| 反复断开/回连 30+ 分钟 | ✅ 无崩溃、无重启 |
