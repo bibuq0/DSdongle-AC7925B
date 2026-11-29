@@ -26,7 +26,6 @@ static u16 s_rate_timer;
 static volatile u8 s_input_dirty;
 static volatile u32 s_ready_fail;   /* 端点忙次数（诊断）*/
 static u32 s_ready_streak;             /* 连续不就绪次数（切换等待策略用）*/
-static volatile u8 s_hid_susp;        /* 切模式期间停发（GIP 模式下不能发 DS 报告）*/
 
 /* 回报率档位（对标 BL616 的 polling rate 三档 + 实时档）
  *   0 = 250 Hz（默认，BL616 CFG_DEFAULT_POLLING_RATE_MODE=0）
@@ -164,19 +163,10 @@ u32 ds5_usb_sof_count(void)
     return hid_tick_evt;
 }
 
-void ds5_usb_hid_set_suspended(u8 on)
-{
-    s_hid_susp = on;
-}
-
 static void ds5_hid_report_task(void* priv)
 {
     while (1)
     {
-        if (s_hid_susp) {
-            delay_ms(2);
-            continue;
-        }
         if (!custom_hid_get_ready(1))
         {
             /* 未就绪分两段等待：

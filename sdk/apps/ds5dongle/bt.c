@@ -946,6 +946,15 @@ static int bt_event_handler(struct application *app, struct sys_event *event) {
 //                              HID / L2CAP 对外发送接口                             //
 //*********************************************************************************//
 
+/* 链路是否还在（供模式切换时「等待真正断开」用，对齐 BL616） */
+u8 ds5_bt_link_up(void)
+{
+    if (bt_acl_connected || hid_control_cid || hid_interrupt_cid) {
+        return 1;
+    }
+    return (bt_get_total_connect_dev() != 0) ? 1 : 0;
+}
+
 void bt_hid_control_set(const u8 *data, u16 size)
 {
     if (!hid_control_cid) return;
@@ -1016,25 +1025,8 @@ void ds5_bt_link_drop(void)
                    sizeof(current_device_addr), current_device_addr);
 }
 
-/* 切模式时暂停 HID 发送：USB 拆掉期间写进去只会产生
- * btprofile qfull 日志（并可能丢包）。*/
-static volatile u8 g_tx_suspended;
-
-void ds5_bt_tx_suspend(void)
-{
-    g_tx_suspended = 1;
-}
-
-void ds5_bt_tx_resume(void)
-{
-    g_tx_suspended = 0;
-}
-
 void bt_hid_interrupt_send(const u8 *data, u16 size)
 {
-    if (g_tx_suspended) {
-        return;
-    }
     if (!hid_interrupt_cid) return;
     interrupt_element pkt;
     if (!data || size < 4 || size > sizeof(pkt.data) - 1) {

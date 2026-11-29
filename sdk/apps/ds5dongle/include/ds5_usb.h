@@ -25,6 +25,4 @@ void ds5_usb_sof_handler(struct usb_device_t *usb_device, u32 ep, u32 frame);
 
 void ds5_usb_gip_input_kick(void);   /* GIP：手柄来帧即上报 */
 
-void ds5_usb_hid_set_suspended(u8 on);
-
 #endif //SDK_DS5_USB_H

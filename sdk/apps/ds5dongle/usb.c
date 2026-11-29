@@ -457,7 +457,21 @@ static void ds5_mode_switch_task(void)
 
     log_info("mode switch: power off controller (task ctx)");
     bt_emitter_cmd_prepare(USER_CTRL_POWER_OFF, 0, NULL);
-    delay_ms(600);
+
+    /* 对齐 BL616：轮询等待链路真正断开（最多 1s），而不是固定 delay */
+    {
+        extern u8 ds5_bt_link_up(void);
+        int i;
+        for (i = 0; i < 50; i++) {
+            if (!ds5_bt_link_up()) {
+                break;
+            }
+            delay_ms(20);
+        }
+        log_info("mode switch: link %s after %dms",
+                 ds5_bt_link_up() ? "still up" : "down", i * 20);
+    }
+    delay_ms(100);
 
     log_info("mode switch: reboot into new persona");
     cpu_reset();
