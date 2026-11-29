@@ -537,12 +537,14 @@ int usb_audio_event_handler(void *evt)
     switch (event->event)
     {
     case USB_AUDIO_PLAY_OPEN:
+        ds5_inactive_set_audio(1);
         log_info("USB_AUDIO_PLAY_OPEN");
         set_uac_speaker_rx_handler(usb_id, NULL, uac_speaker_rx_handler);
         ds5_audio_play_open();     /* 复位 Opus 编码器与累加器 */
         ds5_bt_resend_state();     /* 再发一次 primer：确保默认音量在通路就绪后生效 */
         break;
     case USB_AUDIO_PLAY_CLOSE:
+        ds5_inactive_set_audio(0);
         log_info("USB_AUDIO_PLAY_CLOSE");
         ds5_audio_speaker_closed();     /* 补静音尾巴帧，避免手柄残留最后一段 */
         break;

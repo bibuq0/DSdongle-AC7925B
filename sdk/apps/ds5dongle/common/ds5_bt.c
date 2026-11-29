@@ -60,6 +60,48 @@ void ds5_bt_mic_status(int enable)
     log_info("DS5 mic status -> %d", enable);
 }
 
+
+#ifndef DS5_INACTIVE_MINUTES
+#define DS5_INACTIVE_MINUTES   30
+#endif
+
+/* ================= 无操作定时断开（对齐 BL616 inactive_time） ================= */
+static volatile u32 s_act_ms;        /* 最后一次有效操作的时间 */
+static volatile u8  s_audio_active;  /* 音频流活跃（不计时） */
+static u8  s_inactive_done;          /* 本轮已触发过，避免重复断开 */
+
+void ds5_inactive_set_audio(u8 on)
+{
+    s_audio_active = on ? 1 : 0;
+    s_act_ms = sys_timer_get_ms();   /* 音频开关瞬间重置计时，避免立刻超时 */
+}
+
+/* 与 BL616 has_user_activity() 完全一致（payload 起点 = 摇杆 LX） */
+static u8 pl_has_activity(const u8 *p)
+{
+    u8 lx = p[0], ly = p[1], rx = p[2], ry = p[3];
+    u8 l2 = p[4], r2 = p[5];
+    u8 b7 = p[7], b8 = p[8], b9 = p[9];
+
+    if (lx < 0x70 || lx > 0x90 || ly < 0x70 || ly > 0x90 ||
+        rx < 0x70 || rx > 0x90 || ry < 0x70 || ry > 0x90) {
+        return 1;
+    }
+    if (l2 > 5 || r2 > 5) {
+        return 1;
+    }
+    if ((b7 & 0xF0) || (b7 & 0x0F) != 0x08 || b8 || (b9 & 0x03)) {
+        return 1;
+    }
+    return 0;
+}
+
+void ds5_inactive_reset(void)
+{
+    s_act_ms = sys_timer_get_ms();
+    s_inactive_done = 0;
+}
+
 void ds5_hid_input_report(const u8* packet, u16 size)
 {
     /* 本工程的 BT 层送上来的是带 0xA1 HID 头的完整报告：
@@ -95,6 +137,25 @@ void ds5_hid_input_report(const u8* packet, u16 size)
      * 存 NV 后重启生效。第一次先打印原始字节，用于确认载荷偏移。 */
     {
         const u8 *pl = packet + 3;          /* 载荷候选起点 */
+
+        /* ---- 无操作定时断开（BL616 同款）---- */
+        if (DS5_INACTIVE_MINUTES) {
+            u32 now = sys_timer_get_ms();
+            if (!s_act_ms) {
+                s_act_ms = now;
+            }
+            if (pl_has_activity(pl)) {
+                s_act_ms = now;
+                s_inactive_done = 0;
+            } else if (!s_inactive_done && !s_audio_active &&
+                       (u32)(now - s_act_ms) >= (u32)DS5_INACTIVE_MINUTES * 60000u) {
+                s_inactive_done = 1;
+                log_info("inactive %u min -> disconnect controller",
+                         (unsigned)DS5_INACTIVE_MINUTES);
+                ds5_bt_link_drop();
+            }
+        }
+
         u8 ps   = pl[9] & 0x01;
         u8 dpad = pl[7] & 0x0F;
         static u8 last_ps;

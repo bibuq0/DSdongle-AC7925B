@@ -319,3 +319,10 @@
 
 
 #endif ///< APP_CONFIG_H
+
+/* 无操作定时断开手柄（对齐 BL616 的 config.inactive_time，默认 30 分钟）。
+ * 0 = 关闭。判定条件与 BL616 has_user_activity() 一致：摇杆偏离中位、
+ * 扳机 >5、任意按键按下。音频流活跃时不计时。*/
+#ifndef DS5_INACTIVE_MINUTES
+#define DS5_INACTIVE_MINUTES   30
+#endif
