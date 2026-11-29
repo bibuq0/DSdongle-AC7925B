@@ -70,6 +70,15 @@ static volatile u32 s_last_input_ms;
 static u8 s_link_watch_armed;
 static void *s_link_watch_timer;
 
+/* 连接建立时复位看门狗基准：否则重连后
+ * 会用上一次会话的时间戳判定“已经 N 秒无输入”，
+ * 把刚连上的手柄立即踢掉（实测 214550 ms）。*/
+void bt_link_watchdog_reset(void)
+{
+    s_last_input_ms = sys_timer_get_ms();
+    s_link_watch_armed = 0;
+}
+
 static void bt_link_watchdog(void *priv)
 {
     (void)priv;
@@ -310,6 +319,7 @@ static void bt_reset_connection(void) {
     new_pair = false;
     hid_control_cid = 0;
     hid_interrupt_cid = 0;
+    s_link_watch_armed = 0;          /* 等下次输入再重新武装 */
     hid_control_pending = false;
     hid_interrupt_pending = false;
     queue_reset(&control_queue);
@@ -406,6 +416,7 @@ static void bt_l2cap_handle_channel_opened(const u8 *packet, u16 size) {
     } else if (psm == PSM_HID_INTERRUPT) {
         hid_interrupt_cid = local_cid;
         log_info("HID Interrupt opened cid=0x%04X", local_cid);
+        bt_link_watchdog_reset();   /* 新会话开始：重置看门狗基准 */
 
         ds5_on_connected();
     }
