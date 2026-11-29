@@ -8,6 +8,7 @@
 | 文档 | 内容 | 什么时候读 |
 |---|---|---|
 | [`../sdk/apps/ds5dongle/README.md`](../sdk/apps/ds5dongle/README.md) | 工程总览：功能状态、编译烧录、目录结构、关键配置、工程约束 | **第一次接触本项目** |
+| [`pairing_flow.md`](pairing_flow.md) | **配对与重连流程图**：开机/新配对/回连/断开恢复/电源键/黑名单 + 实测时序 | 改配对逻辑或排查"连不上"前必读 |
 | [`audio_pipeline_conclusions.md`](audio_pipeline_conclusions.md) | 音频链路全部结论；**§11 是 GIP 模式的完整定论**（含"哪些发送上下文会断音频"实测表、500 Hz 实现方式） | 改音频/输入/震动前**必读** |
 
 ## 二、移植与实现
