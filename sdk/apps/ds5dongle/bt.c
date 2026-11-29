@@ -37,7 +37,9 @@ void ds5_bt_clear_bonds(void);
 
 #define MTU_CONTROL                          0xffff
 #define MTU_INTERRUPT                        0xffff
-#define DS5_INQUIRY_LENGTH                   30  /* 30 * 1.28 s */
+/* 对齐 BL616 的 BT_INQUIRY_LEN=5（5*1.28s = 6.4s）：
+ * 当年用 30（38.4s）会让两轮重试拖到 81 秒。*/
+#define DS5_INQUIRY_LENGTH                   5   /* 5 * 1.28 s = 6.4 s */
 
 // FM8625H RF Switch VCTL Pin
 #define RF_SWITCH_VCTL_PIN                   IO_PORTA_14
@@ -250,6 +252,12 @@ static void ds5_bl_remove(const u8 *addr)
 static void bt_pair_scan_timer(void *priv)
 {
     (void)priv;
+
+    /* sys_timer_add 是周期定时器：先删掉自己，做成一次性。*/
+    if (bt_pair_scan_timer_id) {
+        sys_timer_del(bt_pair_scan_timer_id);
+        bt_pair_scan_timer_id = 0;
+    }
 
     if (!bt_ready || bt_acl_connected || new_pair) {
         return;

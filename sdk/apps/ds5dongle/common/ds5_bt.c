@@ -21,6 +21,7 @@ void ds5_mode_switch_now(u8 mode);
 #include "ds5_report.h"
 #include "ds5_state.h"
 #include "usb/device/usb_stack.h"
+#include "system/includes.h"   /* os_taskq_post_type / Q_CALLBACK */
 
 
 /* DS5 麦克风 Opus 帧固定长度（与 BL616 参考实现一致） */
@@ -310,12 +311,30 @@ void ds5_on_connected(void)
 #define USB_DEFERRED_DISC_MS  10000
 static u16 s_disc_timer_id;
 
+/* usb_pause() 不能在定时器回调里调：音频任务正在写 USB，
+ * 拆栈瞬间会访问已释放的寄存器（实测 axi read reserved memory）。
+ * 同时 sys_timer_add 是周期定时器，必须自删，否则每 10s 重复拆一次。*/
+static void usb_deferred_pause_task(void)
+{
+    log_info("USB deferred disconnect (no reconnect in 10s)");
+    usb_pause(1);
+}
+
 static void usb_deferred_disc_cb(void *priv)
 {
     (void)priv;
-    s_disc_timer_id = 0;
-    log_info("USB deferred disconnect (no reconnect in 10s)");
-    usb_pause(1);
+
+    if (s_disc_timer_id) {
+        sys_timer_del(s_disc_timer_id);
+        s_disc_timer_id = 0;
+    }
+
+    {
+        int msg[] = {(int)usb_deferred_pause_task, 0};
+        if (os_taskq_post_type("app_core", Q_CALLBACK, 2, msg)) {
+            log_error("post deferred usb_pause failed");
+        }
+    }
 }
 
 void ds5_on_disconnected(void)
