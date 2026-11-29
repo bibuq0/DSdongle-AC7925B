@@ -465,18 +465,28 @@ static void gip_speaker_state_send(void)
  * 重启后：NV 里已是新模式；bond 保留；用户按 PS 开机，
  * 手柄 page 回来即可（不需 PS+Create）。*/
 static volatile u8 s_mode_switch_pending;
+static volatile u8 s_pending_mode;
 
-/* 在 app_core 任务里发 POWER_OFF（与双击电源键同上下文）。
- * 实测：从 BT 回调里直接发，命令要等回调返回才下发，
- * 手柄实际要 5 秒才关机（它自己的超时）。*/
+/* 在 app_core 任务里完成全部工作：写 NV（flash）→ 等落盘 → POWER_OFF → 等断开 → 复位。
+ *
+ * ❌ 不能把 flash 写入放进 BT 回调：实测会打乱协议栈时序，
+ *    POWER_OFF 丢失（手柄变成 5 秒超时才断），且 NV 写不进去。*/
 static void ds5_mode_switch_task(void)
 {
+    u8 mode = s_pending_mode;
+
     s_mode_switch_pending = 0;
+
+    if (ds5_mode_cfg_save_verified(mode)) {
+        log_error("mode cfg save failed");
+    }
+    /* 等 NV/Flash 真正落盘 */
+    delay_ms(300);
 
     log_info("mode switch: power off controller (task ctx)");
     bt_emitter_cmd_prepare(USER_CTRL_POWER_OFF, 0, NULL);
 
-    /* 对齐 BL616：轮询等待链路真正断开（最多 1s），而不是固定 delay */
+    /* 等待链路真正断开（最多 1s） */
     {
         extern u8 ds5_bt_link_up(void);
         int i;
@@ -489,17 +499,15 @@ static void ds5_mode_switch_task(void)
         log_info("mode switch: link %s after %dms",
                  ds5_bt_link_up() ? "still up" : "down", i * 20);
     }
-    /* 多等一会儿：实测 release 版（无日志）在 POWER_OFF 后立即复位会
-     * 出现卡死（LED 常亮）——协议栈的断开收尾没跑完。
-     * debug 版靠串口日志的延迟偶然正常，两版表现不一致。*/
+
+    /* 多等会儿：协议栈断开收尾没跑完就复位会卡死（LED 常亮）*/
     delay_ms(500);
 
     log_info("mode switch: reboot into new persona");
     cpu_reset();
 }
 
-/* 模式切换：**让手柄关机（立刻断链） + 整机重启**，按 NV 里的新模式冷启动。
- * 这里只存 NV + 投递：BT 回调里不能做耗时/需要协议栈空闲的事。*/
+/* BT 回调里只记下目标模式 + 投递，不做任何耗时操作。*/
 void ds5_mode_switch_now(u8 mode)
 {
     if (s_mode_switch_pending) {
@@ -511,11 +519,7 @@ void ds5_mode_switch_now(u8 mode)
         return;
     }
 
-    if (ds5_mode_cfg_save_verified(mode)) {
-        log_error("mode cfg save failed");
-    }
-    /* 等 NV/Flash 真正落盘再往下走（约 300ms） */
-    delay_ms(300);
+    s_pending_mode = mode;
     s_mode_switch_pending = 1;
     log_info("PS+dpad -> mode %s: post switch task",
              (mode == DS5_MODE_GIP) ? "GIP" : "DS");
