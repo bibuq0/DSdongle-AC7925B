@@ -327,15 +327,6 @@
 #define DS5_INACTIVE_MINUTES   30
 #endif
 
-/* 实验：开机 15 秒后做一次"正确端口"的 USB 停/起（usb_pause(1)+usb_start(1,0)），
- * 验证 USB 栈原地重枚举是否可行（7f06ee6 的快速切模式方案基础）。*/
-#ifndef DS5_TEST_USB_REINIT
-#define DS5_TEST_USB_REINIT     0
-#endif
-#ifndef DS5_TEST_USB_REINIT_MS
-#define DS5_TEST_USB_REINIT_MS  15000
-#endif
-
 /* DS 模式也走全速：与 GIP 同速后，切模式可以只重枚举 USB（不整机复位）。*/
 #ifndef DS5_FORCE_FS
 #define DS5_FORCE_FS   1

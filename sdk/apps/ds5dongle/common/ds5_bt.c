@@ -153,9 +153,9 @@ void ds5_hid_input_report(const u8* packet, u16 size)
                 s_inactive_done = 1;
                 log_info("inactive %u min -> reboot (drop link, controller powers off)",
                          (unsigned)DS5_INACTIVE_MINUTES);
-                /* 直接整机复位：BT 链路真正断开，手柄约 5 秒后自行关机。
-                 * 不用 link_drop（本栈发不出有效 HCI Disconnect）；
-                 * 也不加 feature 关机命令（该手柄不认）。*/
+                /* 整机复位：BT 链路随之断开，手柄在自身超时后自行关机。
+                 * 若需手柄立即关机，可先发 USER_CTRL_POWER_OFF（清配对路径就是这么做的）；
+                 * 自动关机场景保留“直接复位”。*/ 
                 cpu_reset();
             }
         }

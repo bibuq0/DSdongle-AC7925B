@@ -433,16 +433,6 @@ static void gip_speaker_state_send(void)
 /* 不重启芯片切换模式：只重枚举 USB（对齐 BL616 的"切换后快速生效"）。
  * 失败时调用方回退到 cpu_reset()。*/
 
-#if DS5_TEST_USB_REINIT
-static void usb_reinit_test_cb(void *priv)
-{
-    (void)priv;
-    log_info("[TEST] usb reinit (port1): pause -> start");
-    usb_pause(1);
-    delay_ms(150);
-    usb_start(1, 0);
-}
-#endif
 
 void ds5_mode_switch_now(u8 mode)
 {
@@ -545,16 +535,6 @@ void usb_start(const usb_dev usbfd, u32 class)
     /* GIP 模式音频走厂商 ISO（接口 1），不经 UAC */
     ds5_audio_init();
 
-#if DS5_TEST_USB_REINIT
-    {
-        static u8 armed;
-        if (!armed) {
-            armed = 1;
-            sys_timeout_add(NULL, usb_reinit_test_cb, DS5_TEST_USB_REINIT_MS);
-            log_info("[TEST] usb reinit scheduled in %d ms", DS5_TEST_USB_REINIT_MS);
-        }
-    }
-#endif
 }
 
 void usb_pause(const usb_dev usb_id)

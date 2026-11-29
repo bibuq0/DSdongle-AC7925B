@@ -26,35 +26,44 @@
 | [`jieli_iso_in_question.md`](jieli_iso_in_question.md) | 设备模式 ISO IN 除零的**完整答案**（§8）：ep 参数不能带 DIR 位 + `0x39` 开麦位；含正确调用序列 | 维护 GIP 麦克风 / ISO IN |
 | [`isd_download_device_detection_analysis.md`](isd_download_device_detection_analysis.md) | 本机 `isd_download` 识别不到设备的原因与排查 | 烧录失败 |
 
-## 四、当前结论速记
+## 四、当前结论速记（`v16.0` / main）
 
-### GIP 模式（基线提交 `941bc4d`）
+### 模式切换：热重枚举（重点）
 
-| 功能 | 状态 |
-|---|---|
-| 枚举 / 按键 / XInput | ✅ |
-| 扬声器 | ✅ 有声 |
-| 回报率 | ✅ ~500 Hz（`sys_usec_timer_add` 2 ms，任务上下文） |
-| 震动 | ⚠️ 可用但偏顿（10–25 ms） |
-| 麦克风上行 | ❌ SDK 限制 |
+`PS+左 = DS`、`PS+右 = GIP`，存 NV 后**只重枚举 USB**（`usb_pause(1)` + `usb_start(1,0)`，约 0.3 s）：
 
-**发送上下文黑名单**（都会破坏 ISO 音频）：USB 中断、btstack 回调、`delay_us` 忙等任务。
-**BL616 的"音频直发绕过 FIFO"不可照搬**：本平台触发 `btprofile: qfull`。
+- **不整机复位、BT 链路不断**，手柄不掉线、不关机、无需重按 PS；
+- 前提：DS 与 GIP 必须**同速**（现为都全速，`DS5_FORCE_FS=1`），否则重枚举后速度无法重协商；
+- 关键细节：`usb_pause()` 的端口参数**必须是 1**（传 0 会 `div0_err`）；
+- 完整结论与实测时序：`audio_pipeline_conclusions.md` §11.16。
 
 ### DS 模式
 
-250 / 500 / 1000 / 实时四档均实测通过；音频、麦克风、震动、灯效、电量完整。
+250 / 500 / 1000 / 实时四档均实测通过（全速，`sof/s=1000`）；音频、麦克风（包长 196）、震动、灯效、电量完整。
 与 BL616 的差异见 `ds_mode_bl616_alignment.md`。
 
-### GIP 模式（定版 2026-11-29）
+### GIP 模式
 
 厂商 GIP + ISO 音频：音频输出、**麦克风上行**、震动、~500 Hz 输入全部通过。
-麦克风要点见 `sdk/apps/ds5dongle/README.md` 的"GIP 麦克风要点"与
+麦克风要点见 `sdk/apps/ds5dongle/README.md` 的“GIP 麦克风要点”与
 `audio_pipeline_conclusions.md` §11.14。
 
-### 分支
+**发送上下文黑名单**（都会破坏 ISO 音频）：USB 中断、btstack 回调、`delay_us` 忙等任务。
+**BL616 的“音频直发绕过 FIFO”不可照搬**：本平台触发 `btprofile: qfull`。
+
+### 已作废的旧结论（不要再引用）
+
+| 旧结论 | 现状 |
+|---|---|
+| “快速重枚举（不重启）不可行”（§11.8） | ❌ 作废：当年 `usb_pause(0)` 端口写错 + HS→FS 速度变化；现已实现并验证 |
+| “DS 必须高速，全速下麦克风音量小”（§11.9） | ❌ 作废：真因是包长 192 无余量，补到 196 后正常 |
+| “切模式后手柄约 5 s 关机、需重按 PS”（§11.13） | ❌ 热切换下不断链，问题不存在 |
+
+### 分支与标签
 
 | 分支 | 用途 |
 |---|---|
-| `main` | 主线（当前定版 `e16fb7b`，tag `v9.5`） |
-| `backup/gip-experiments` | 2026-11-28 所有 GIP 实验（含失败方案），供对照取回 |
+| `main` | 主线（当前 `v16.0` = `exp/full-speed` 已合并） |
+| `exp/full-speed` | 全速 + 热切换实验分支（与 main 同提交） |
+
+历史标签：`v15.x`（热切换实验）、`v13.x`（复位切换）、`v12.x`（全速探索）。
