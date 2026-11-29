@@ -4,6 +4,7 @@
 #include "app_config.h"
 #include "syscfg_id.h"
 #include "system/includes.h"   /* os_taskq_post_type / Q_CALLBACK */
+#include "btstack/avctp_user.h"   /* USER_CTRL_POWER_OFF / bt_emitter_cmd_prepare */
 
 static void gip_speaker_state_send(void);
 #include "usb/device/usb_stack.h"
@@ -433,99 +434,38 @@ static void gip_speaker_state_send(void)
     ds5_report_send_state_raw(vbuf, sizeof(vbuf));
 }
 
-/* 不重启芯片切换模式：只重枚举 USB。
+/* 模式切换：**先让手柄关机（立刻断链），再整机重启**。
  *
- * 必须在任务上下文执行（§11.17.2）：调用点在 BT 回调里，
- * 而 usb_pause()/usb_start() 会拆/建整个 USB 设备栈并包含 delay，
- * 在 BT 回调里直接做会失败（debug 版因日志拖慢序列偶然能过，
- * release 版无日志时必失败）。
- * 因此这里只存 NV + 投递到 "app_core" 任务里执行。*/
-
-static volatile u8 s_mode_switch_pending;
-
-static void gip_stop_timers(void)
-{
-    if (gip_tick_timer) {
-        sys_timer_del(gip_tick_timer);
-        gip_tick_timer = 0;
-    }
-    if (gip_us_timer_id) {
-        sys_usec_timer_del(gip_us_timer_id);
-        gip_us_timer_id = 0;
-    }
-}
-
-static void ds5_mode_switch_task(void)
-{
-    extern void ds5_bt_tx_suspend(void);
-    extern void ds5_bt_tx_resume(void);
-    extern void gip_audio_stats_reset(void);
-
-    s_mode_switch_pending = 0;
-
-    /* 1) 先掐断 HID 发送，避免 USB 拆掉期间写队列打满 */
-    ds5_bt_tx_suspend();
-
-    /* 2) 把「下一个模式用不到的路径」全部停掉，否则重枚举后残留的
-     *    ISO IN 中断 / HID 发送会写已失效的 DMA 与端点，
-     *    实测会出现“HID report data size mismatch: 0”刷屏以及
-     *    “axi read reserved memory” 复位。*/
-    /* 注意：音频管线**不能挂起**。GIP 模式下主机音频走 ISO OUT
-     * → gip_audio_pcm_out() → ds5_audio_rx() → speaker_proc/Opus → 0x39 送给手柄扬声器，
-     * 与 DS 模式共用同一条管线。挂起它会导致 GIP 手柄没声音。*/
-    /* 关键：音频管线**只在切换窗口内**挂起，usb_start() 完成后立即恢复。
-     * - 不挂起：切换期间编码/上报继续跑，实测会偶发 "axi read reserved memory" 复位；
-     * - 整个 GIP 期间都挂起：GIP 扬声器没声音（两模式共用管线）。*/
-    ds5_audio_set_suspended(1);
-    ds5_usb_hid_set_suspended(1);      /* 只停 DS 的 HID 报告发送 */
-    gip_stop_timers();                 /* GIP 输入/震动定时器 */
-    gip_audio_force_close();           /* GIP ISO 端点 */
-
-    delay_ms(30);
-
-    /* 3) 原地重枚举：端口必须是 1 */
-    usb_pause(1);
-    delay_ms(60);
-    usb_start(1, 0);
-
-    /* 3) 统计清零，避免跨模式延续 */
-    gip_in_try = 0;
-    gip_in_ok = 0;
-    gip_in_fail = 0;
-    g_ds5_audio_rx_bytes = 0;
-    gip_sof_cnt = 0;
-    gip_log_ms = 0;
-    gip_audio_stats_reset();
-
-    /* 音频管线两模式都要用：窗口结束立即恢复 */
-    ds5_audio_set_suspended(0);
-
-    /* DS 模式才恢复 DS HID 发送（GIP 下发 DS 报告会 mismatch） */
-    if (!ds5_usb_gip_mode) {
-        ds5_usb_hid_set_suspended(0);
-    }
-
-    ds5_bt_tx_resume();
-}
-
+ * 为什么用 POWER_OFF：杰理 emitter 接口里只有它能真正踢掉链路
+ * （USER_CTRL_DISCONNECTION_HCI / USER_CTRL_DETACH / lmp_hci_disconnect 均无效），
+ * 双击电源键清配对就是用它，已验证。
+ *
+ * 为什么重启：运行中重枚举 USB（热切换）在 release 版会失败，
+ * 这套杰理 USB 栈不支持运行中拆/建设备。重启后是冷启动枚举，不存在这个问题。
+ * 与 BL616 一致（它也是存 NV 后整机重启）。
+ *
+ * 重启后：NV 里已是新模式；bond 保留；用户按 PS 开机，
+ * 手柄 page 回来即可（不需 PS+Create）。*/
 void ds5_mode_switch_now(u8 mode)
 {
-    if (s_mode_switch_pending) {
-        printf("[DS5_USB]mode switch already pending\n");
+    u8 cur = ds5_mode_cfg_load();
+
+    if (cur == mode) {
+        log_info("mode switch: already %s, ignore",
+                 (mode == DS5_MODE_GIP) ? "GIP" : "DS");
         return;
     }
 
     ds5_mode_cfg_save(mode);
-    ds5_usb_gip_mode = (mode == DS5_MODE_GIP);
-    s_mode_switch_pending = 1;
+    log_info("PS+dpad -> mode %s: power off controller + reboot",
+             (mode == DS5_MODE_GIP) ? "GIP" : "DS");
 
-    {
-        int msg[] = {(int)ds5_mode_switch_task, 0};
-        if (os_taskq_post_type("app_core", Q_CALLBACK, 2, msg)) {
-            s_mode_switch_pending = 0;
-            printf("[DS5_USB]post mode switch failed\n");
-        }
-    }
+    /* 1) 让手柄关机：链路立刻断，后面的重启不会再有 BT 活动 */
+    bt_emitter_cmd_prepare(USER_CTRL_POWER_OFF, 0, NULL);
+    delay_ms(300);
+
+    /* 2) 重启：开机按 NV 里的新模式冷启动枚举 USB */
+    cpu_reset();
 }
 
 void usb_start(const usb_dev usbfd, u32 class)
