@@ -324,5 +324,5 @@
  * 0 = 关闭。判定条件与 BL616 has_user_activity() 一致：摇杆偏离中位、
  * 扳机 >5、任意按键按下。音频流活跃时不计时。*/
 #ifndef DS5_INACTIVE_MINUTES
-#define DS5_INACTIVE_MINUTES   30
+#define DS5_INACTIVE_MINUTES   1
 #endif

@@ -150,9 +150,12 @@ void ds5_hid_input_report(const u8* packet, u16 size)
             } else if (!s_inactive_done && !s_audio_active &&
                        (u32)(now - s_act_ms) >= (u32)DS5_INACTIVE_MINUTES * 60000u) {
                 s_inactive_done = 1;
-                log_info("inactive %u min -> disconnect controller",
+                log_info("inactive %u min -> reboot (drop link, controller powers off)",
                          (unsigned)DS5_INACTIVE_MINUTES);
-                ds5_bt_link_drop();
+                /* 直接整机复位：BT 链路真正断开，手柄约 5 秒后自行关机。
+                 * 不用 link_drop（本栈发不出有效 HCI Disconnect）；
+                 * 也不加 feature 关机命令（该手柄不认）。*/
+                cpu_reset();
             }
         }
 
