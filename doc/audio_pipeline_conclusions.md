@@ -506,6 +506,17 @@ void ds5_mode_switch_now(u8 mode)          /* usb.c */
 | 整机复位 | 不需要 |
 | 来回切换 | DS->GIP->DS->GIP 三次稳定，无 `div0_err`、无重启 |
 
+#### 切换质量修复（`v15.2`，已验证）
+
+| 项 | 做法 | 结果 |
+|---|---|---|
+| `btprofile: qfull` | 切换前 `ds5_bt_tx_suspend()` 停 HID 发送，`usb_start()` 后 `resume` | 切换时不再出现 qfull（仅开机初始化时会有 1 行） |
+| 跨模式统计延续 | 切换后清零 `gip_in_*` / `g_ds5_audio_rx_bytes` / `gip_sof_cnt` / `gip_log_ms`，新增 `gip_audio_stats_reset()` | 切换后 `GIP st ... in=0 ok=0 audio=0` |
+| USB 中断时长 | `usb_pause(1)`前 30 ms 静默，拆掉窗口 150→60 ms | USB 中断 ~0.31 s（音频完全恢复仍 ~1.7 s，属主机重开 UAC 流） |
+
+已知且暂不处理的小瑕疵：DS 模式下也会打印 `GIP st ...`（名字误导）；
+`39 gap` 事件会连打两行（n=500 / n=501）。
+
 #### 遗留小项（不影响使用）
 
 1. 切换瞬间出现 1~2 行 `btprofile: qfull`（USB 拆掉期间 HID 写不进去）；
