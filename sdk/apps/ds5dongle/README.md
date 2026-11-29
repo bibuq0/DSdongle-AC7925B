@@ -54,22 +54,47 @@
 
 > GIP 必须**全速**（`usb_ds5_power_init = 0x40`）：高速下 1 ms 帧变微帧，48 kHz 音频节拍被除以 1000。
 
-### 模式切换（热重枚举，手柄无感）
+### 模式切换（对齐 BL616：关手柄 + 整机重启）
 
-`PS + 左 = DS`、`PS + 右 = GIP`：
+`PS + 左 = DS`、`PS + 右 = GIP`。**切换会让手柄关机并重启板子**：
 
 ```c
-ds5_mode_cfg_save(mode);            /* 存 NV */
-ds5_usb_gip_mode = (mode == GIP);
-ds5_bt_tx_suspend();                /* 暂停 HID 发送，避免 qfull */
-usb_pause(1);  delay_ms(60);        /* 端口必须是 1 */
-usb_start(1, 0);                    /* 用新模式重枚举 */
-/* 清零跨模式统计，恢复 HID 发送 */
+/* BT 回调：只记目标模式 + 投递，零耗时 */
+s_pending_mode = mode;
+os_taskq_post_type("app_core", Q_CALLBACK, 2, msg);
+
+/* app_core 任务（对齐 BL616 bt_hid_host_reboot_clean） */
+ds5_mode_cfg_save_verified(mode);   /* 写 NV + 读回校验 */
+delay_ms(300);                       /* 等 Flash 落盘 */
+bt_emitter_cmd_prepare(USER_CTRL_POWER_OFF, 0, NULL);  /* 手柄关机、链路立断 */
+轮询等 HID 通道关闭（最多 1s）;
+delay_ms(500);                       /* 协议栈断开收尾 */
+cpu_reset();                         /* 冷启动按新 persona 枚举 */
 ```
 
-- **不整机复位、BT 链路不断**：手柄不掉线、不关机、不需重按 PS；
-- 切换耗时约 **0.3 s**（USB 中断）；音频完全恢复约 1.7 s（主机重开 UAC 流）；
-- 前提：两模式**同速**（都全速），否则重枚举后速度无法重协商。
+- 按键到重启 **约 0.8 s**，重启后约 **3 s** 手柄自动 page 回连（bond 保留，不需重配）；
+- 为什么不热重枚举：杰理 USB 设备栈**不支持运行中切换 class**（`usb_pause()` 只改 class，
+  不复位端点/DMA），release 版必失败，且曾触发 `axi read reserved memory` 复位。详见
+  `doc/TODO_mode_switch_release.md`；
+- 两模式仍需**同速**（都全速），但不再是切换成功的前提（重启后重新枚举）。
+
+## 工程约束（很重要）
+
+> **BT 回调里只做三件事：读数据、置标志、投递任务。**
+> 一切耗时/阻塞/跨子系统操作（Flash 写、USB 拆建、Opus 解码、POWER_OFF、延时等待）
+> 必须在 `app_core` 任务里做。
+
+违反这条会出现的典型现象：
+
+| 写错位置 | 现象 |
+|---|---|
+| 回调里写 NV（Flash） | 模式不生效、卡死、LED 常亮 |
+| 回调里发 `USER_CTRL_POWER_OFF` | 手柄 5 秒后才断开（它自己的超时） |
+| 回调里跑 `opus_decode` | 栈溢出崩溃 |
+| 残留定时器里 `usb_pause` | `axi read reserved memory` 复位 |
+| 回调里拆/建 USB | `div0_err`、枚举失败 |
+
+> 注意：debug 版因为串口日志阻塞会“偶然正常”，**只以 release 版表现为准**。
 
 ## 三、编译
 
@@ -173,9 +198,8 @@ sdk/apps/ds5dongle/
 
 ## 已知限制
 
-- **模式切换不再断连**：现为热重枚举，手柄不掉线、不关机（详见上方“模式切换”与
-  `doc/audio_pipeline_conclusions.md` §11.16）。旧的“5 秒关机”现象仅在**主动发 `USER_CTRL_POWER_OFF`**
-  （如清配对）时出现，那是预期行为。
+- **模式切换会关手柄**：对齐 BL616（POWER_OFF + 整机重启），手柄需重按 PS 开机，
+  之后自动 page 回连（bond 保留）。详见上方“模式切换”与 `doc/TODO_mode_switch_release.md`。
 - **Steam 显示 "Xbox One"**：USB PID 为 `045E:0B12`（Xbox One 系），Steam 按 PID 归类。
   改 `0x0B13` 可显示 Series X，但无功能收益，已回退保持 `0B12`。
 - **GIP 模式麦克风音量由主机驱动处理**：DS 模式走设备侧 UAC 增益（已实现，
