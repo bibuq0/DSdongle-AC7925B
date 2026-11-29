@@ -949,10 +949,9 @@ static int bt_event_handler(struct application *app, struct sys_event *event) {
 /* 链路是否还在（供模式切换时「等待真正断开」用，对齐 BL616） */
 u8 ds5_bt_link_up(void)
 {
-    if (bt_acl_connected || hid_control_cid || hid_interrupt_cid) {
-        return 1;
-    }
-    return (bt_get_total_connect_dev() != 0) ? 1 : 0;
+    /* 只看 HID 通道：手柄关机后层栈的 ACL 标志会晚一拍清，
+     * 用它判断会每次都空等满 1s（实测日志 "link still up after 1000ms"）。*/
+    return (hid_control_cid || hid_interrupt_cid) ? 1 : 0;
 }
 
 void bt_hid_control_set(const u8 *data, u16 size)

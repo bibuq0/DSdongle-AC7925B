@@ -179,7 +179,7 @@ void ds5_hid_input_report(const u8* packet, u16 size)
                 {
                     u8 m = (dpad == 2) ? 1 : 0;
                     /* 热切换：只重枚举 USB，BT 链路不动 → 手柄不断连、不关机 */
-                    log_info("PS+dpad -> mode %s (hot re-enum)", (dpad == 2) ? "GIP" : "DS");
+                    log_info("PS+dpad -> mode %s (reboot)", (dpad == 2) ? "GIP" : "DS");
                     ds5_mode_switch_now(m);
                 }
             }
