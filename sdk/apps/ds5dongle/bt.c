@@ -297,6 +297,20 @@ static void bt_enable_reconnect(void) {
              scan_ret, conn_ret);
 }
 
+/* 每次断开/连接失败都重新开一个回连窗口（对齐 BL616：
+ * scan_fail_count 清零 -> 4s page scan -> inquiry（最多 2 轮））。
+ * 不能只在开机时 arm 一次：否则断开后永远不会再 inquiry。*/
+void bt_arm_scan_window(void)
+{
+    s_scan_fail = 0;
+    s_reconn_win = 1;
+    if (!bt_pair_scan_timer_id) {
+        bt_pair_scan_timer_id = sys_timer_add(NULL, bt_pair_scan_timer,
+                                              DS5_RECONNECT_WIN_MS);
+    }
+    bt_enable_reconnect();
+}
+
 static void bt_stop_inquiry(void) {
     if (!bt_searching) {
         return;
@@ -324,7 +338,8 @@ static void bt_reset_connection(void) {
     hid_interrupt_pending = false;
     queue_reset(&control_queue);
     queue_reset(&interrupt_queue);
-    bt_enable_reconnect();
+    /* 断开后重新开回连窗口：4s page scan -> inquiry（2 轮） */
+    bt_arm_scan_window();
 }
 
 /* sys_event 不在 btstack task 上，首次 register/create 需要投递过去。 */

@@ -156,6 +156,12 @@ void ds5_usb_tx_done(void)
     os_sem_post(&hid_tx_sem);
 }
 
+/* 供切模式时等待 USB 真正停下来（SOF 不再增加）用 */
+u32 ds5_usb_sof_count(void)
+{
+    return hid_tick_evt;
+}
+
 static void ds5_hid_report_task(void* priv)
 {
     while (1)
@@ -163,9 +169,11 @@ static void ds5_hid_report_task(void* priv)
         if (!custom_hid_get_ready(1))
         {
             s_ready_fail++;
-            /* 用 100us 轮询代替 10ms 信号量等待：一旦主机取走上一包就立刻继续，
-             * 否则高回报率下会被 10ms 超时拖成大台阶（实测 500Hz 会掉到 100）。*/
-            delay_us(100);
+            /* 未就绪时用 1ms 轮询：
+             * - 不能用 10ms 信号量等径，否则高回报率会被拖成大台阶；
+             * - 也不能用 100us：USB 重枚举期间 ready 长时间为 0，
+             *   实测 busy/s 会冲到 100 万（纯空转，占 CPU）。*/
+            delay_us(1000);
             continue;
         }
 

@@ -543,6 +543,27 @@ void usb_pause(const usb_dev usb_id)
 
     ds5_usb_started = 0;
     usb_device_mode(usb_id,0);
+
+    /* usb_device_mode(id,0) 是异步生效的：实测调用后 SOF 还会再进 0.7 s。
+     * 在此等 SOF 计数停止变化（最多 300 ms），
+     * 避免“刚停就重建”导致的竞态。*/
+    {
+        extern u32 ds5_usb_sof_count(void);
+        u32 last = ds5_usb_sof_count();
+        u32 quiet_ms = 0;
+        u32 waited = 0;
+
+        while (quiet_ms < 20 && waited < 300) {
+            delay_ms(2);
+            waited += 2;
+            if (ds5_usb_sof_count() == last) {
+                quiet_ms += 2;
+            } else {
+                last = ds5_usb_sof_count();
+                quiet_ms = 0;
+            }
+        }
+    }
 }
 
 void usb_init() {
