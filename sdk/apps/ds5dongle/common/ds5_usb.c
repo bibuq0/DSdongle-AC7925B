@@ -25,6 +25,7 @@ static u16 s_rate_timer;
 /* 输入上报"有新数据才发"（仅实时档位用）：controller 每次上报输入时置位 */
 static volatile u8 s_input_dirty;
 static volatile u32 s_ready_fail;   /* 端点忙次数（诊断）*/
+static u32 s_ready_streak;             /* 连续不就绪次数（切换等待策略用）*/
 
 /* 回报率档位（对标 BL616 的 polling rate 三档 + 实时档）
  *   0 = 250 Hz（默认，BL616 CFG_DEFAULT_POLLING_RATE_MODE=0）
@@ -168,14 +169,19 @@ static void ds5_hid_report_task(void* priv)
     {
         if (!custom_hid_get_ready(1))
         {
+            /* 未就绪分两段等待：
+             * - 短暂就绪波动（高回报率下常见）：200us 轮询，不影响节拍；
+             * - 长时间不就绪（USB 重枚举）：改 10ms 睡眠，避免 busy/s 冲到万级以上的空转。*/
             s_ready_fail++;
-            /* 未就绪时用 1ms 轮询：
-             * - 不能用 10ms 信号量等径，否则高回报率会被拖成大台阶；
-             * - 也不能用 100us：USB 重枚举期间 ready 长时间为 0，
-             *   实测 busy/s 会冲到 100 万（纯空转，占 CPU）。*/
-            delay_us(1000);
+            s_ready_streak++;
+            if (s_ready_streak < 200) {
+                delay_us(200);
+            } else {
+                os_time_dly(1);      /* 1 tick = 10ms */
+            }
             continue;
         }
+        s_ready_streak = 0;
 
         static u32 tick_seen;
 
