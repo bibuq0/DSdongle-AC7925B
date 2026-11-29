@@ -473,6 +473,10 @@ static void ds5_mode_switch_task(void)
     /* 注意：音频管线**不能挂起**。GIP 模式下主机音频走 ISO OUT
      * → gip_audio_pcm_out() → ds5_audio_rx() → speaker_proc/Opus → 0x39 送给手柄扬声器，
      * 与 DS 模式共用同一条管线。挂起它会导致 GIP 手柄没声音。*/
+    /* 关键：音频管线**只在切换窗口内**挂起，usb_start() 完成后立即恢复。
+     * - 不挂起：切换期间编码/上报继续跑，实测会偶发 "axi read reserved memory" 复位；
+     * - 整个 GIP 期间都挂起：GIP 扬声器没声音（两模式共用管线）。*/
+    ds5_audio_set_suspended(1);
     ds5_usb_hid_set_suspended(1);      /* 只停 DS 的 HID 报告发送 */
     gip_stop_timers();                 /* GIP 输入/震动定时器 */
     gip_audio_force_close();           /* GIP ISO 端点 */
@@ -493,7 +497,10 @@ static void ds5_mode_switch_task(void)
     gip_log_ms = 0;
     gip_audio_stats_reset();
 
-    /* DS 模式：恢复 DS 管线；GIP 模式保持 DS 管线挂起 */
+    /* 音频管线两模式都要用：窗口结束立即恢复 */
+    ds5_audio_set_suspended(0);
+
+    /* DS 模式才恢复 DS HID 发送（GIP 下发 DS 报告会 mismatch） */
     if (!ds5_usb_gip_mode) {
         ds5_usb_hid_set_suspended(0);
     }

@@ -351,6 +351,9 @@ static void ds5_audio_task(void* priv)
 
     while (1)
     {
+        while (s_audio_susp) {
+            delay_ms(3);
+        }
         os_sem_set(&uac_sem, 0);
         u32 frames = cbuf_get_data_len(&uac_cbuf) / UAC_FRAME_BYTES;
         if (frames < UAC_INPUT_FRAMES)
@@ -446,6 +449,10 @@ static void ds5_audio_mic_task(void *priv)
     }
     (void)priv;
     while (1) {
+        if (s_audio_susp) {
+            os_time_dly(1);
+            continue;
+        }
         gip_mic_decode();
         os_time_dly(1);      /* 10ms 一次，对应一帧 Opus */
     }
@@ -477,6 +484,9 @@ static void ds5_audio_opus_task(void* priv)
     }
     while (1)
     {
+        while (s_audio_susp) {
+            delay_ms(3);
+        }
         /* 扬声器编码：麦克风解码已拆到独立的 mic_proc 任务（同在核 1），
          * 这里可以恢复永久等待，空闲时不再空转。 */
         os_sem_set(&opus_sem, 0);
