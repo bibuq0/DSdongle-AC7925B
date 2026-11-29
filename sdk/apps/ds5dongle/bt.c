@@ -932,6 +932,12 @@ void ds5_bt_clear_bonds(void)
 {
     ds5_bond_flag_set(0);
     ds5_bl_add(current_device_addr);   /* 清配对：该手柄须 PS+Share 重配 */
+    /* 先用发射器「蓝牙关闭」命令真正踢掉链路（官方发射器接口文档：
+     * 断开用 user_emitter_cmd_prepare(USER_CTRL_DISCONNECTION_HCI,0,NULL)，
+     * SDKWiki 流程图里已有连接时用 USER_CTRL_POWER_OFF）。*/
+    log_info("kick link: USER_CTRL_POWER_OFF");
+    bt_emitter_cmd_prepare(USER_CTRL_POWER_OFF, 0, NULL);
+    delay_ms(600);
     log_info("clear bonds (vm erase), reboot");
     vm_eraser();
     cpu_reset();
