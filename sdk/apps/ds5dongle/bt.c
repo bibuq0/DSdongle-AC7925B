@@ -171,6 +171,7 @@ static void ds5_bond_flag_set(u8 on)
 static u8 s_bl[DS5_BL_MAX][6];
 static u8 s_bl_cnt;
 static u8 s_peer_addr[6];        /* 最近一次连接的远端地址 */
+static u8 s_repair_accept;       /* 本次连接是“链接密钥丢失后的重新配对” */
 static u16 bt_pair_scan_timer_id;
 static u8 s_scan_fail;      /* 连续 inquiry 失败次数（BL616 MAX_SCAN_RETRIES=2）*/
 static u8 s_reconn_win;     /* 正在 page-scan-only 回连窗口 */
@@ -812,6 +813,15 @@ static int bt_connection_status_event_handler(void *evt) {
             log_info("BT_STATUS_ENCRY_COMPLETE");
             bt_acl_connected = true;
             bt_stop_inquiry();
+            if (s_repair_accept) {
+                /* 链接密钥丢失后的重新配对已完成：补存 bond，
+                 * 并把该 MAC 从黑名单移除（已恢复可用）。*/
+                s_repair_accept = 0;
+                ds5_bond_flag_set(1);
+                ds5_bl_remove(s_peer_addr);
+                memcpy(current_device_addr, s_peer_addr, sizeof(current_device_addr));
+                log_info("re-pair complete: bond saved");
+            }
             if (new_pair) {
                 if (btstack_post_callback(bt_l2cap_open_control, NULL)) {
                     log_error("post HID Control connection failed");
@@ -861,15 +871,27 @@ static int bt_hci_event_handler(void *evt) {
              * 一律拒绝——否则按一下 PS 就能把陌生手柄配进来。
              * 已配对的手柄回连不会触发 SSP（直接用 link key）。*/
             /* 对齐 BL616：只有我们主动 inquiry 连上的才算显式配对。*/
-            u8 accept = new_pair ? 1 : 0;
+            u8 blacklisted = (ds5_bl_find(s_peer_addr) >= 0);
+            /* 放行两种情况：
+             * 1) 我们主动 inquiry 找到并连上的（new_pair=1）——显式配对；
+             * 2) 对端不在黑名单，但链接密钥丢失导致走到 SSP。
+             *    典型场景：刚烧录固件（download.bat 会重写 VM，手柄还记得我们但
+             *    我们已没有 link key）。若拒绝，用户必须先“清配对”才能重配。
+             *    注意：清配对后该 MAC 已进黑名单，仍会被拒绝（保持原设计）。*/
+            u8 accept = new_pair || (!blacklisted);
+            if (accept && !new_pair) {
+                /* 重新配对：等 ENCRY_COMPLETE 后补存 bond 标志与地址 */
+                s_repair_accept = 1;
+                memcpy(current_device_addr, s_peer_addr, sizeof(current_device_addr));
+            }
             if (!accept) {
-                log_info("SSP reject incoming (blacklisted=%d)",
-                         ds5_bl_find(s_peer_addr) >= 0);
+                log_info("SSP reject incoming (blacklisted=%d)", blacklisted);
             }
             u32 ret = bt_emitter_cmd_prepare(USER_CTRL_PAIR, sizeof(accept), &accept);
             log_info("SSP user confirmation: accept=%u (%s), cmd_ret=0x%x",
                      accept,
-                     new_pair ? "outgoing pairing" : "incoming rejected",
+                     new_pair ? "outgoing pairing"
+                              : (accept ? "re-pair (link key lost)" : "incoming rejected"),
                      ret);
             break;
         }
