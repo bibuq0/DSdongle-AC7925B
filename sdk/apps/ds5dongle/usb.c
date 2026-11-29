@@ -446,26 +446,48 @@ static void gip_speaker_state_send(void)
  *
  * 重启后：NV 里已是新模式；bond 保留；用户按 PS 开机，
  * 手柄 page 回来即可（不需 PS+Create）。*/
+static volatile u8 s_mode_switch_pending;
+
+/* 在 app_core 任务里发 POWER_OFF（与双击电源键同上下文）。
+ * 实测：从 BT 回调里直接发，命令要等回调返回才下发，
+ * 手柄实际要 5 秒才关机（它自己的超时）。*/
+static void ds5_mode_switch_task(void)
+{
+    s_mode_switch_pending = 0;
+
+    log_info("mode switch: power off controller (task ctx)");
+    bt_emitter_cmd_prepare(USER_CTRL_POWER_OFF, 0, NULL);
+    delay_ms(600);
+
+    log_info("mode switch: reboot into new persona");
+    cpu_reset();
+}
+
+/* 模式切换：**让手柄关机（立刻断链） + 整机重启**，按 NV 里的新模式冷启动。
+ * 这里只存 NV + 投递：BT 回调里不能做耗时/需要协议栈空闲的事。*/
 void ds5_mode_switch_now(u8 mode)
 {
-    u8 cur = ds5_mode_cfg_load();
-
-    if (cur == mode) {
+    if (s_mode_switch_pending) {
+        return;
+    }
+    if (ds5_mode_cfg_load() == mode) {
         log_info("mode switch: already %s, ignore",
                  (mode == DS5_MODE_GIP) ? "GIP" : "DS");
         return;
     }
 
     ds5_mode_cfg_save(mode);
-    log_info("PS+dpad -> mode %s: power off controller + reboot",
+    s_mode_switch_pending = 1;
+    log_info("PS+dpad -> mode %s: post switch task",
              (mode == DS5_MODE_GIP) ? "GIP" : "DS");
 
-    /* 1) 让手柄关机：链路立刻断，后面的重启不会再有 BT 活动 */
-    bt_emitter_cmd_prepare(USER_CTRL_POWER_OFF, 0, NULL);
-    delay_ms(300);
-
-    /* 2) 重启：开机按 NV 里的新模式冷启动枚举 USB */
-    cpu_reset();
+    {
+        int msg[] = {(int)ds5_mode_switch_task, 0};
+        if (os_taskq_post_type("app_core", Q_CALLBACK, 2, msg)) {
+            s_mode_switch_pending = 0;
+            log_error("post mode switch failed");
+        }
+    }
 }
 
 void usb_start(const usb_dev usbfd, u32 class)
