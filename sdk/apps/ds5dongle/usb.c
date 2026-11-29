@@ -473,6 +473,11 @@ void usb_start(const usb_dev usbfd, u32 class)
         return;
     }
     ds5_usb_started = 1;
+#if DS5_FORCE_FS
+    /* 统一全速：DS 也走 FS，模式切换无需重协商速度 */
+    usb_ds5_power_init = 0x40;
+    log_info("DS5_FORCE_FS=1: DS persona forced to FULL SPEED");
+#endif
     if (ds5_usb_gip_mode) {
         /* GIP：厂商接口（中断 + 独立接口的 ISO 音频），必须全速 */
         usb_ds5_power_init = 0x40;
