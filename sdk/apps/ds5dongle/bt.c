@@ -160,6 +160,7 @@ static void ds5_bond_flag_set(u8 on)
 static u8 s_bl[DS5_BL_MAX][6];
 static u8 s_bl_cnt;
 static u8 s_peer_addr[6];        /* 最近一次连接的远端地址 */
+static u16 bt_pair_scan_timer_id;
 static void ds5_bl_remove(const u8 *addr);
 
 static void ds5_bl_load(void)
@@ -232,6 +233,21 @@ static void ds5_bl_remove(const u8 *addr)
     s_bl_cnt--;
     ds5_bl_save();
     log_info("blacklist remove -> %u entries", (unsigned)s_bl_cnt);
+}
+
+
+/* BL616 的 IDLE 自动扫描：空闲时周期性 inquiry，让 PS+Share 的手柄
+ * 无需按键即可被扫到并配对；已连接/正在扫描时 bt_start_inquiry() 自己会跳过。*/
+static void bt_pair_scan_timer(void *priv)
+{
+    (void)priv;
+    if (!bt_ready || bt_acl_connected || new_pair) {
+        return;
+    }
+    if (bt_get_total_connect_dev()) {
+        return;
+    }
+    bt_start_inquiry();
 }
 
 static void bt_enable_reconnect(void) {
@@ -708,10 +724,14 @@ static int bt_connection_status_event_handler(void *evt) {
             if (btstack_post_callback(bt_l2cap_register_services, NULL)) {
                 log_error("post HID service registration failed");
             }
-            /* 对齐 BL616：开机只开 page scan 等已配对设备回连，
-             * 不主动 inquiry（否则任何处于可发现状态的手柄都会被吸进来，
-             * 表现为"按 PS 就配上了"）。配对由电源键单击显式发起。*/
+            /* 对齐 BL616：开机同时开 page scan（已配对回连）与周期性
+             * inquiry（PS+Share 的手柄会被主动扫到并作为 outgoing 配对）。
+             * 陌生设备的 PS-only 回连由黑名单 + SSP 拒绝挡住。*/
             bt_enable_reconnect();
+            bt_start_inquiry();
+            if (!bt_pair_scan_timer_id) {
+                bt_pair_scan_timer_id = sys_timer_add(NULL, bt_pair_scan_timer, 3000);
+            }
             break;
         case BT_STATUS_FIRST_CONNECTED:
             log_info("BT_STATUS_FIRST_CONNECTED");
