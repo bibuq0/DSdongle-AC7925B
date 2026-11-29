@@ -878,7 +878,12 @@ static int bt_hci_event_handler(void *evt) {
              *    典型场景：刚烧录固件（download.bat 会重写 VM，手柄还记得我们但
              *    我们已没有 link key）。若拒绝，用户必须先“清配对”才能重配。
              *    注意：清配对后该 MAC 已进黑名单，仍会被拒绝（保持原设计）。*/
-            u8 accept = new_pair || (!blacklisted);
+            /* 区分两种“链接密钥丢失”：
+             * - paired-flag=1（刚烧录，VM 被 download.bat 重写）→ 允许按 PS 自动重配；
+             * - paired-flag=0（双击电源键清配对，用户明确要忘掉该手柄）→ 必须 PS+Create。
+             * 注意：清配对时 vm_eraser() 会把黑名单一起擦掉，
+             * 所以不能只用 blacklist 判断（否则双击后按 PS 就能配）。*/
+            u8 accept = new_pair || (!blacklisted && s_have_bond);
             if (accept && !new_pair) {
                 /* 重新配对：等 ENCRY_COMPLETE 后补存 bond 标志与地址 */
                 s_repair_accept = 1;
