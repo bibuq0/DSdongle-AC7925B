@@ -62,6 +62,17 @@ static u32 st_drops;   /* PCM 队列溢出丢帧计数（对应"停顿+爆音"�
 static u32 st_log_ms;
 
 static void* haptics_src;
+
+/* 切模式期间挂起管线：USB 已拆，继续写 ISO DMA 会引起 axi 复位 */
+static volatile u8 s_audio_susp;
+
+void ds5_audio_set_suspended(u8 on)
+{
+    s_audio_susp = on;
+    if (on) {
+        ds5_audio_play_open();   /* 复位编码器与累加器，避免下次开流带旧数据 */
+    }
+}
 static s16 haptics_src_in[UAC_INPUT_FRAMES * HAPTICS_CHANNELS];
 static s8 haptics_buf[HAPTICS_BUF_SIZE];
 static u8 haptics_buf_pos;
@@ -217,6 +228,9 @@ static struct
 
 void ds5_audio_rx(u8* data, u32 size)
 {
+    if (s_audio_susp) {
+        return;
+    }
     // keep 384
 
     if (!task_created)
@@ -330,6 +344,9 @@ static int haptics_src_output(void* priv, void* data, int len)
 
 static void ds5_audio_task(void* priv)
 {
+    while (s_audio_susp) {
+        delay_ms(5);
+    }
     s16 buffer[UAC_INPUT_FRAMES * UAC_CHANNELS];
 
     while (1)
@@ -424,6 +441,9 @@ static void ds5_audio_task(void* priv)
  * 单独成任务后不再受扬声器是否有数据影响。 */
 static void ds5_audio_mic_task(void *priv)
 {
+    while (s_audio_susp) {
+        delay_ms(5);
+    }
     (void)priv;
     while (1) {
         gip_mic_decode();
@@ -452,6 +472,9 @@ void ds5_audio_speaker_closed(void)
 
 static void ds5_audio_opus_task(void* priv)
 {
+    while (s_audio_susp) {
+        delay_ms(5);
+    }
     while (1)
     {
         /* 扬声器编码：麦克风解码已拆到独立的 mic_proc 任务（同在核 1），

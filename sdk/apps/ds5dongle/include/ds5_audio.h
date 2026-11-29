@@ -8,6 +8,9 @@
 void ds5_audio_rx(u8* data, u32 size);
 void ds5_audio_init(void);
 
+/* 切模式期间挂起/恢复 DS 音频管线 */
+void ds5_audio_set_suspended(u8 on);
+
 /* 主机关闭扬声器流：补几个周期的静音帧，避免手柄残留最后一段声音 */
 void ds5_audio_speaker_closed(void);
 

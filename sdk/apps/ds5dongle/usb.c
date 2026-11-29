@@ -23,6 +23,8 @@ static void gip_speaker_state_send(void);
 #include "device_event.h"
 #include "device/uac_stream.h"
 #include "usb.h"
+#include "gip_audio.h"
+#include "ds5_audio.h"
 #include "system/timer.h"
 #include "os/os_api.h"
 
@@ -441,6 +443,18 @@ static void gip_speaker_state_send(void)
 
 static volatile u8 s_mode_switch_pending;
 
+static void gip_stop_timers(void)
+{
+    if (gip_tick_timer) {
+        sys_timer_del(gip_tick_timer);
+        gip_tick_timer = 0;
+    }
+    if (gip_us_timer_id) {
+        sys_usec_timer_del(gip_us_timer_id);
+        gip_us_timer_id = 0;
+    }
+}
+
 static void ds5_mode_switch_task(void)
 {
     extern void ds5_bt_tx_suspend(void);
@@ -451,9 +465,19 @@ static void ds5_mode_switch_task(void)
 
     /* 1) 先掐断 HID 发送，避免 USB 拆掉期间写队列打满 */
     ds5_bt_tx_suspend();
+
+    /* 2) 把「下一个模式用不到的路径」全部停掉，否则重枚举后残留的
+     *    ISO IN 中断 / HID 发送会写已失效的 DMA 与端点，
+     *    实测会出现“HID report data size mismatch: 0”刷屏以及
+     *    “axi read reserved memory” 复位。*/
+    ds5_audio_set_suspended(1);        /* DS 音频管线 */
+    ds5_usb_hid_set_suspended(1);      /* DS HID 发送 */
+    gip_stop_timers();                 /* GIP 输入/震动定时器 */
+    gip_audio_force_close();           /* GIP ISO 端点 */
+
     delay_ms(30);
 
-    /* 2) 原地重枚举：端口必须是 1 */
+    /* 3) 原地重枚举：端口必须是 1 */
     usb_pause(1);
     delay_ms(60);
     usb_start(1, 0);
@@ -466,6 +490,12 @@ static void ds5_mode_switch_task(void)
     gip_sof_cnt = 0;
     gip_log_ms = 0;
     gip_audio_stats_reset();
+
+    /* DS 模式：恢复 DS 管线；GIP 模式保持 DS 管线挂起 */
+    if (!ds5_usb_gip_mode) {
+        ds5_usb_hid_set_suspended(0);
+        ds5_audio_set_suspended(0);
+    }
 
     ds5_bt_tx_resume();
 }
