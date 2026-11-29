@@ -154,6 +154,12 @@
 #define USB_DEVICE_CLASS_CONFIG             (AUDIO_CLASS | CUSTOM_HID_CLASS)
 #define USB_DEVICE_CLASS_CONFIG_2_0         (AUDIO_CLASS | CUSTOM_HID_CLASS)
 #define SPK_CHANNEL                         4
+/* 对齐 BL616：mic 等时端点留 1 个样本余量（(48+1)*2*2=196），
+ * 全速 1 ms/帧时用来吸收时钟漂移；192 会偶发欠载。*/
+#ifndef MIC_FRAME_LEN
+#define MIC_FRAME_LEN                       196
+#endif
+
 #define MIC_CHANNEL                         2
 
 #include "usb_std_class_def.h"

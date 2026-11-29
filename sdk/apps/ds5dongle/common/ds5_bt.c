@@ -179,7 +179,9 @@ void ds5_hid_input_report(const u8* packet, u16 size)
                     u8 m = (dpad == 2) ? 1 : 0;
                     log_info("PS+dpad -> mode %s (reboot)", (dpad == 2) ? "GIP" : "DS");
                     ds5_mode_cfg_save(m);
-                    ds5_bt_link_drop();   /* 对齐 BL616：手柄掉线，需重按 PS */
+                    /* 不主动断链：保留 bond，复位后 dongle 重新扫描，
+                     * 手柄在自身超时前自动回连（不掉线、不关机）。
+                     * 不要调 ds5_bt_link_drop()（内含 POWER_OFF 会真断开）。*/
                     delay_ms(200);
                     cpu_reset();          /* 必须整机复位：重枚举会掉回全速 */
                 }

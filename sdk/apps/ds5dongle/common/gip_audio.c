@@ -121,6 +121,9 @@ u32 gip_mic_take_48k(s16 *out, u32 n)
 }
 
 static OpusDecoder *s_mic_dec;
+/* 复位请求：只能在解码任务里执行 opus_decoder_ctl，
+ * 否则会和 opus_decode 并发访问同一解码器（实测触发断言崩溃）。*/
+static volatile u8 s_mic_reset_req;
 /* 麦克风 Opus 帧队列：BT 回调里只拷贝，解码放到 5ms 定时器任务里做，
  * 避免在 CPU1 的 BT 回调栈上跑 opus_decode（会栈溢出）。 */
 #define GIP_MIC_Q_DEPTH  4
@@ -158,9 +161,9 @@ void gip_audio_prime(void);
 /* 开/关麦克风流时复位解码器（同 BL616 的 OPUS_RESET_STATE），避免残留状态。*/
 void gip_mic_reset(void)
 {
-    if (s_mic_dec) {
-        opus_decoder_ctl(s_mic_dec, OPUS_RESET_STATE);
-    }
+    /* 只置标志，真正的 OPUS_RESET_STATE 放到解码任务里做 */
+    s_mic_reset_req = 1;
+    s_mic_q_head = s_mic_q_tail = 0;   /* 丢弃未解码的旧帧 */
     s_mic_rd = s_mic_wr = 0;
 }
 
@@ -168,6 +171,14 @@ void gip_mic_decode(void)
 {
     int n, err = 0;
     u8 head = s_mic_q_head;
+
+    if (s_mic_reset_req) {
+        s_mic_reset_req = 0;
+        if (s_mic_dec) {
+            opus_decoder_ctl(s_mic_dec, OPUS_RESET_STATE);
+        }
+        s_mic_q_head = s_mic_q_tail = 0;
+    }
 
     if (head == s_mic_q_tail) {
         return;
