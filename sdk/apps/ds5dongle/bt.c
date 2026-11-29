@@ -161,6 +161,10 @@ static u8 s_bl[DS5_BL_MAX][6];
 static u8 s_bl_cnt;
 static u8 s_peer_addr[6];        /* 最近一次连接的远端地址 */
 static u16 bt_pair_scan_timer_id;
+static u8 s_scan_fail;      /* 连续 inquiry 失败次数（BL616 MAX_SCAN_RETRIES=2）*/
+static u8 s_reconn_win;     /* 正在 page-scan-only 回连窗口 */
+#define DS5_RECONNECT_WIN_MS  4000   /* BL616 RECONNECT_TIMEOUT_MS */
+#define DS5_MAX_SCAN_RETRIES  2
 static void ds5_bl_remove(const u8 *addr);
 
 static void ds5_bl_load(void)
@@ -238,14 +242,29 @@ static void ds5_bl_remove(const u8 *addr)
 
 /* BL616 的 IDLE 自动扫描：空闲时周期性 inquiry，让 PS+Share 的手柄
  * 无需按键即可被扫到并配对；已连接/正在扫描时 bt_start_inquiry() 自己会跳过。*/
+/* 对齐 BL616 BT task 的开机/重连流程：
+ *   有配对记录 -> page-scan 独占 4 s（等手柄回连）
+ *   4 s 没连上 / 无配对记录 -> inquiry（PS+Create 才扫得到）
+ * inquiry 连续失败 DS5_MAX_SCAN_RETRIES 次后停止主动扫描，只留 page scan；
+ * 按电源键（bt_start_pairing）会把计数清零并重新 inquiry。*/
 static void bt_pair_scan_timer(void *priv)
 {
     (void)priv;
+
     if (!bt_ready || bt_acl_connected || new_pair) {
         return;
     }
     if (bt_get_total_connect_dev()) {
         return;
+    }
+
+    if (s_reconn_win) {
+        s_reconn_win = 0;
+        log_info("page-scan window expired -> inquiry");
+    }
+
+    if (s_scan_fail >= DS5_MAX_SCAN_RETRIES) {
+        return;             /* 已达上限：只靠 page scan 等已配对设备 */
     }
     bt_start_inquiry();
 }
@@ -591,6 +610,8 @@ void bt_start_pairing(void)
 {
     bt_searching = false;
     new_pair = false;
+    s_scan_fail = 0;        /* 用户显式要求配对：重新武装 inquiry */
+    s_reconn_win = 0;
     bt_acl_connected = false;
     log_info("manual pairing start");
     bt_start_inquiry();
@@ -724,19 +745,30 @@ static int bt_connection_status_event_handler(void *evt) {
             if (btstack_post_callback(bt_l2cap_register_services, NULL)) {
                 log_error("post HID service registration failed");
             }
-            /* 对齐 BL616：开机同时开 page scan（已配对回连）与周期性
-             * inquiry（PS+Share 的手柄会被主动扫到并作为 outgoing 配对）。
-             * 陌生设备的 PS-only 回连由黑名单 + SSP 拒绝挡住。*/
+            /* 对齐 BL616：先只开 page scan 等已配对设备回连；
+             * 无配对记录则直接 inquiry。陌生设备靠黑名单 + SSP 拒绝。*/
             bt_enable_reconnect();
-            bt_start_inquiry();
-            if (!bt_pair_scan_timer_id) {
-                bt_pair_scan_timer_id = sys_timer_add(NULL, bt_pair_scan_timer, 3000);
+            s_scan_fail = 0;
+            if (s_have_bond) {
+                s_reconn_win = 1;
+                log_info("bonded: page-scan only for %d ms",
+                         DS5_RECONNECT_WIN_MS);
+                if (!bt_pair_scan_timer_id) {
+                    bt_pair_scan_timer_id = sys_timer_add(NULL, bt_pair_scan_timer,
+                                                          DS5_RECONNECT_WIN_MS);
+                }
+            } else {
+                s_reconn_win = 0;
+                log_info("no bonded device -> inquiry");
+                bt_start_inquiry();
             }
             break;
         case BT_STATUS_FIRST_CONNECTED:
             log_info("BT_STATUS_FIRST_CONNECTED");
             put_buf(bt->args, 6);
             memcpy(s_peer_addr, bt->args, 6);
+            s_scan_fail = 0;
+            s_reconn_win = 0;
             bt_acl_connected = true;
             bt_stop_inquiry();
             memcpy(current_device_addr, bt->args,
@@ -775,6 +807,18 @@ static int bt_hci_event_handler(void *evt) {
             log_info("HCI_EVENT_INQUIRY_COMPLETE: 0x%x", bt->value);
             bt_searching = false;
             bt_enable_reconnect();
+            /* 没连上 = 本轮失败；BL616 最多试 2 次就停止主动扫描 */
+            if (!bt_acl_connected && !new_pair) {
+                s_scan_fail++;
+                if (s_scan_fail < DS5_MAX_SCAN_RETRIES) {
+                    log_info("inquiry retry %u/%u",
+                             (unsigned)s_scan_fail, DS5_MAX_SCAN_RETRIES);
+                    bt_start_inquiry();
+                } else {
+                    log_info("inquiry stop (%u fails) -> page scan only",
+                             (unsigned)s_scan_fail);
+                }
+            }
             break;
         case HCI_EVENT_USER_CONFIRMATION_REQUEST: {
             /* 对齐 BL616 的 outgoing/incoming 分离：
