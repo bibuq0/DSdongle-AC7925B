@@ -424,3 +424,20 @@ BL616 能做到，是因为 Zephyr 栈的 `bt_conn_disconnect()` 有完整 HCI �
 
 > 因此"切换后等约 5 秒 + 重按 PS"是本平台的能力边界。**不要再尝试"停流闸门"类改动**
 > ——它带来的是"正式版切换失败"这类更难排查的副作用。
+
+### 11.15 无操作自动关机（对齐 BL616 inactive_time）
+
+| 项 | 实现 |
+|---|---|
+| 配置 | `DS5_INACTIVE_MINUTES`（`app_config.h`，默认 **30**，`0`=关闭） |
+| 活动判定 | 照 BL616 `has_user_activity()`：摇杆出 0x70~0x90、扳机 >5、任意按键 |
+| 计时 | 每帧 0x31 比较 `s_act_ms`；音频流活跃（DS 的 UAC 播放 / GIP alt1）时跳过 |
+| 超时动作 | **`cpu_reset()`**：BT 链路真正断开，手柄约 5 秒后自行关机 |
+| 唤醒 | 按 PS 由手柄发起回连（bond 保留，无需重配） |
+| 日志 | `[DS5]inactive timeout = N min`（启动）、`inactive N min -> reboot ...`（触发） |
+
+**为什么用复位而不是断开命令**：
+本栈 `USER_CTRL_DISCONNECTION_HCI`（含官方 `0,NULL` 写法）、`USER_CTRL_DETACH`、
+`bt_emitter_cmd_prepare`、`lmp_hci_disconnect` 均无法真正断开（§11.13）；
+feature `0x08/0x02` 关机命令该手柄也不接受。复位是唯一可靠手段，
+代价是 dongle USB 会重新枚举一次。

@@ -13,6 +13,7 @@ void ds5_mode_cfg_save(u8 mode);
 void ds5_mode_switch_now(u8 mode);
 
 #include "ds5_bt.h"
+#include "app_config.h"   /* DS5_INACTIVE_MINUTES */
 
 #include "bt.h"
 #include "ibtstack.h"
