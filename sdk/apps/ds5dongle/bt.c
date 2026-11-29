@@ -584,8 +584,10 @@ static int bt_connection_status_event_handler(void *evt) {
             if (btstack_post_callback(bt_l2cap_register_services, NULL)) {
                 log_error("post HID service registration failed");
             }
+            /* 对齐 BL616：开机只开 page scan 等已配对设备回连，
+             * 不主动 inquiry（否则任何处于可发现状态的手柄都会被吸进来，
+             * 表现为"按 PS 就配上了"）。配对由电源键单击显式发起。*/
             bt_enable_reconnect();
-            bt_start_inquiry();
             break;
         case BT_STATUS_FIRST_CONNECTED:
             log_info("BT_STATUS_FIRST_CONNECTED");
@@ -630,10 +632,15 @@ static int bt_hci_event_handler(void *evt) {
             bt_enable_reconnect();
             break;
         case HCI_EVENT_USER_CONFIRMATION_REQUEST: {
-            u8 accept = 1;
+            /* 对齐 BL616 的 outgoing/incoming 分离：
+             * 只有"我们主动 inquiry 找到并连上"的手柄才算显式配对；
+             * 手柄自己 page 过来的（PS 单击）若是未配对设备，会走到这里，
+             * 一律拒绝——否则按一下 PS 就能把陌生手柄配进来。
+             * 已配对的手柄回连不会触发 SSP（直接用 link key）。*/
+            u8 accept = new_pair ? 1 : 0;
             u32 ret = bt_emitter_cmd_prepare(USER_CTRL_PAIR, sizeof(accept), &accept);
-            log_info("SSP user confirmation: accept=%u, cmd_ret=0x%x",
-                     accept, ret);
+            log_info("SSP user confirmation: accept=%u (%s), cmd_ret=0x%x",
+                     accept, new_pair ? "outgoing pairing" : "incoming rejected", ret);
             break;
         }
         case HCI_EVENT_CONNECTION_COMPLETE:

@@ -61,7 +61,7 @@ static int key_click(struct key_event *key)
     switch (key->value) {
     case KEY_POWER:
         printf("KEY_POWER\n");
-        /* 短按：强制重新搜索/配对手柄 */
+        /* 短按：显式发起配对（inquiry 窗口）。新手柄须先进入 PS+Share 可发现状态。*/
         bt_start_pairing();
         break;
     default:
