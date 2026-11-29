@@ -122,6 +122,9 @@ static void l2cap_packet_handler(u8 packet_type, u16 channel,
 #endif
 
 static u8 s_have_bond;
+/* 拒绝了陌生设备后，等 ACL 断开再主动 inquiry 探一次：
+ * 若对端处于 PS+Create（可被发现）就能扫到并作为 outgoing 配对。*/
+static u8 s_pair_probe;
 
 static void ds5_bond_flag_load(void)
 {
@@ -144,6 +147,91 @@ static void ds5_bond_flag_set(u8 on)
 {
     s_have_bond = on ? 1 : 0;
     syscfg_write(DS5_BOND_CFG_ID, &s_have_bond, 1);
+}
+
+
+/* ===== 持久化黑名单（对齐 BL616 bt_hid_host.c 的 DS5_BLK）=====
+ * 清配对（电源键双击）时把当前手柄 MAC 追加进来。
+ * 效果：该手柄之后"PS 单击回连"会被拒绝，必须进入 PS+Share 配对模式
+ * 并由我们主动 inquiry 连上（成功配对后自动从黑名单移除）。*/
+#define DS5_BL_MAX        8
+#define DS5_BL_CFG_ID     (CFG_USER_DEFINE_BEGIN + 6)
+
+static u8 s_bl[DS5_BL_MAX][6];
+static u8 s_bl_cnt;
+static u8 s_peer_addr[6];        /* 最近一次连接的远端地址 */
+static void ds5_bl_remove(const u8 *addr);
+
+static void ds5_bl_load(void)
+{
+    u8 v = 0;
+    s_bl_cnt = (syscfg_read(DS5_BL_CFG_ID, &v, 1) == 1) ? v : 0;
+    if (s_bl_cnt > DS5_BL_MAX) {
+        s_bl_cnt = 0;
+    }
+    if (s_bl_cnt) {
+        syscfg_read(DS5_BL_CFG_ID + 1, (u8 *)s_bl, s_bl_cnt * 6);
+    }
+    log_info("blacklist: %u entries", (unsigned)s_bl_cnt);
+}
+
+static void ds5_bl_save(void)
+{
+    u8 v = s_bl_cnt;
+    syscfg_write(DS5_BL_CFG_ID, &v, 1);
+    if (s_bl_cnt) {
+        syscfg_write(DS5_BL_CFG_ID + 1, (u8 *)s_bl, s_bl_cnt * 6);
+    }
+}
+
+void ds5_bl_remove_peer(void)
+{
+    if (new_pair) {
+        ds5_bl_remove(s_peer_addr);
+    }
+}
+
+static int ds5_bl_find(const u8 *addr)
+{
+    u8 i;
+    if (!addr) {
+        return -1;
+    }
+    for (i = 0; i < s_bl_cnt; i++) {
+        if (!memcmp(s_bl[i], addr, 6)) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static void ds5_bl_add(const u8 *addr)
+{
+    if (!addr || ds5_bl_find(addr) >= 0) {
+        return;
+    }
+    if (s_bl_cnt >= DS5_BL_MAX) {          /* 满了淘汰最旧 */
+        memmove(s_bl[0], s_bl[1], (DS5_BL_MAX - 1) * 6);
+        s_bl_cnt = DS5_BL_MAX - 1;
+    }
+    memcpy(s_bl[s_bl_cnt], addr, 6);
+    s_bl_cnt++;
+    ds5_bl_save();
+    log_info("blacklist add -> %u entries", (unsigned)s_bl_cnt);
+}
+
+static void ds5_bl_remove(const u8 *addr)
+{
+    int i = ds5_bl_find(addr);
+    if (i < 0) {
+        return;
+    }
+    if (i < s_bl_cnt - 1) {
+        memmove(s_bl[i], s_bl[i + 1], (s_bl_cnt - 1 - i) * 6);
+    }
+    s_bl_cnt--;
+    ds5_bl_save();
+    log_info("blacklist remove -> %u entries", (unsigned)s_bl_cnt);
 }
 
 static void bt_enable_reconnect(void) {
@@ -612,6 +700,7 @@ static int bt_connection_status_event_handler(void *evt) {
         case BT_STATUS_INIT_OK:
             log_info("BT_STATUS_INIT_OK");
             ds5_bond_flag_load();
+            ds5_bl_load();
 
             bt_ready = true;
             bt_inquiry_result_handle_register(bt_ds5_inquiry_result);
@@ -627,6 +716,7 @@ static int bt_connection_status_event_handler(void *evt) {
         case BT_STATUS_FIRST_CONNECTED:
             log_info("BT_STATUS_FIRST_CONNECTED");
             put_buf(bt->args, 6);
+            memcpy(s_peer_addr, bt->args, 6);
             bt_acl_connected = true;
             bt_stop_inquiry();
             memcpy(current_device_addr, bt->args,
@@ -672,12 +762,16 @@ static int bt_hci_event_handler(void *evt) {
              * 手柄自己 page 过来的（PS 单击）若是未配对设备，会走到这里，
              * 一律拒绝——否则按一下 PS 就能把陌生手柄配进来。
              * 已配对的手柄回连不会触发 SSP（直接用 link key）。*/
-            u8 accept = (new_pair || !s_have_bond) ? 1 : 0;
+            /* 对齐 BL616：只有我们主动 inquiry 连上的才算显式配对。*/
+            u8 accept = new_pair ? 1 : 0;
+            if (!accept) {
+                log_info("SSP reject incoming (blacklisted=%d)",
+                         ds5_bl_find(s_peer_addr) >= 0);
+            }
             u32 ret = bt_emitter_cmd_prepare(USER_CTRL_PAIR, sizeof(accept), &accept);
             log_info("SSP user confirmation: accept=%u (%s), cmd_ret=0x%x",
                      accept,
-                     new_pair ? "outgoing pairing" :
-                     (s_have_bond ? "incoming rejected (already paired)" : "first-time pairing"),
+                     new_pair ? "outgoing pairing" : "incoming rejected",
                      ret);
             break;
         }
@@ -772,7 +866,8 @@ void bt_hid_control_get(const u8 reportId)
  * 之后重新上电即进入"接受新手柄"状态，手柄用 PS+Create 即可重配。*/
 void ds5_bt_clear_bonds(void)
 {
-    ds5_bond_flag_set(0);   /* 清配对：允许下次免按键重配 */
+    ds5_bond_flag_set(0);
+    ds5_bl_add(current_device_addr);   /* 清配对：该手柄须 PS+Share 重配 */
     log_info("clear bonds (vm erase), reboot");
     vm_eraser();
     cpu_reset();
