@@ -421,6 +421,24 @@ void ds5_mode_cfg_save(u8 mode)
     syscfg_write(DS5_MODE_CFG_ID, &mode, 1);
 }
 
+/* 写入并**读回校验**。实测：release 版（无日志）写完立即复位会出现
+ * “模式没变”或“卡死（LED 常亮）”——NV 还没落盘就被复位打断。
+ * debug 版靠串口日志的延迟偶然正常，所以两版表现不一致。
+ * 返回 0 = 确认已写入。*/
+u8 ds5_mode_cfg_save_verified(u8 mode)
+{
+    int i;
+
+    for (i = 0; i < 3; i++) {
+        if (syscfg_write(DS5_MODE_CFG_ID, &mode, 1) == 1 &&
+            ds5_mode_cfg_load() == mode) {
+            return 0;
+        }
+        delay_ms(30);
+    }
+    return 1;
+}
+
 /* GIP 模式下手柄内置喇叭默认未使能（只有插耳机才有声）。
  * 用 DS 模式同一套状态下发 AllowSpeakerVolume / VolumeSpeaker；
  * 单次下发可能因手柄 HID 通道尚未就绪被丢弃，因此由 gip_tick_cb 周期重发。*/
@@ -471,7 +489,10 @@ static void ds5_mode_switch_task(void)
         log_info("mode switch: link %s after %dms",
                  ds5_bt_link_up() ? "still up" : "down", i * 20);
     }
-    delay_ms(100);
+    /* 多等一会儿：实测 release 版（无日志）在 POWER_OFF 后立即复位会
+     * 出现卡死（LED 常亮）——协议栈的断开收尾没跑完。
+     * debug 版靠串口日志的延迟偶然正常，两版表现不一致。*/
+    delay_ms(500);
 
     log_info("mode switch: reboot into new persona");
     cpu_reset();
@@ -490,7 +511,11 @@ void ds5_mode_switch_now(u8 mode)
         return;
     }
 
-    ds5_mode_cfg_save(mode);
+    if (ds5_mode_cfg_save_verified(mode)) {
+        log_error("mode cfg save failed");
+    }
+    /* 等 NV/Flash 真正落盘再往下走（约 300ms） */
+    delay_ms(300);
     s_mode_switch_pending = 1;
     log_info("PS+dpad -> mode %s: post switch task",
              (mode == DS5_MODE_GIP) ? "GIP" : "DS");
