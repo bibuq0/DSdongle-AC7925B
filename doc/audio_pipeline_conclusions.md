@@ -286,6 +286,9 @@ BL616 用 TinyUSB + 自有 L2CAP 流控，可以在 btstack 回调/逐帧发送�
 
 #### 快速重枚举（不重启）已被证伪
 
+> **2026-11-29 修正：本节结论作废**（端口写错 + 速度变化），详见 §11.16。
+
+
 尝试 `usb_pause()` + `usb_start()` 原地重枚举切换模式，会导致：
 
 1. 重枚举后 USB 掉回**全速**（HS 无法重新协商）；
@@ -441,3 +444,75 @@ BL616 能做到，是因为 Zephyr 栈的 `bt_conn_disconnect()` 有完整 HCI �
 `bt_emitter_cmd_prepare`、`lmp_hci_disconnect` 均无法真正断开（§11.13）；
 feature `0x08/0x02` 关机命令该手柄也不接受。复位是唯一可靠手段，
 代价是 dongle USB 会重新枚举一次。
+
+### 11.16 热切换模式（不整机复位）——已实现并验证（2026-11-29，`v15.0`）
+
+#### 早期"原地重枚举会崩"是误判
+
+当年（以及本轮最初的复测）写的是：
+
+```c
+usb_pause(0);      /* 错误：端口 0 */
+delay_ms(300);
+usb_start(1, 0);
+```
+
+结果 `div0_err` -> `system_reset`，于是得出了"杰理 USB 栈不可重入"的结论。
+
+**但本工程的 USB 会话在端口 1**，正确配对是 `usb_pause(1)` + `usb_start(1, 0)`
+（`ds5_usb.c` 切换回报率时一直这么用，工作正常）。改正端口后实测：
+
+```
+[TEST] usb reinit (port1): pause -> start
+usb_pause -> USB_AUDIO_PLAY_CLOSE
+usb_start -> controller mode = DS
+1 秒内 sof/s 恢复 1000，音频重开，无崩溃、无重启
+```
+
+#### 实现
+
+```c
+void ds5_mode_switch_now(u8 mode)          /* usb.c */
+{
+    ds5_mode_cfg_save(mode);
+    ds5_usb_gip_mode = (mode == DS5_MODE_GIP);
+    usb_pause(1);
+    delay_ms(150);
+    usb_start(1, 0);                        /* 用新模式重新枚举 */
+}
+```
+
+`ds5_bt.c` 的 PS+D-pad 直接调用它：**不碰 BT、不 `cpu_reset()`**。
+前提是 DS 与 GIP **同速**，因此新增强制全速开关：
+
+```c
+#ifndef DS5_FORCE_FS
+#define DS5_FORCE_FS   1      /* DS persona 也走全速 */
+#endif
+```
+
+#### 实测结果（DS5 控制器，`v15.0`）
+
+```
+00:00:15.258 PS+dpad -> mode GIP (hot re-enum) -> usb_pause -> usb_start -> GIP 握手完成
+00:01:29.314 PS+dpad -> mode DS  (hot re-enum) -> DS, sof/s=1000
+00:01:36.366 PS+dpad -> mode GIP (hot re-enum) -> GIP 再次正常
+```
+
+| 项 | 结果 |
+|---|---|
+| 切换耗时 | 约 0.4 秒 |
+| BT 链路 | **全程未断**（`MIC frames=100` 持续），手柄不掉线、不关机、无需按 PS |
+| 整机复位 | 不需要 |
+| 来回切换 | DS->GIP->DS->GIP 三次稳定，无 `div0_err`、无重启 |
+
+#### 遗留小项（不影响使用）
+
+1. 切换瞬间出现 1~2 行 `btprofile: qfull`（USB 拆掉期间 HID 写不进去）；
+2. GIP 音频/输入统计会延续上一模式的计数，建议后续切换时清零；
+3. 切换期间音频中断数百毫秒（`39 gap max` 会记一次大值）。
+
+#### 对旧结论的修正
+
+- §11.8「快速重枚举（不重启）已被证伪」**作废**：当年失败源于端口写错 + HS->FS 速度变化；
+- §11.13「切模式手柄关机」是 `USER_CTRL_POWER_OFF` 造成的，热切换方案下根本不断链，问题不存在。
