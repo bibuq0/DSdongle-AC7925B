@@ -3,6 +3,7 @@
 //
 #include "app_config.h"
 #include "syscfg_id.h"
+#include "system/includes.h"   /* os_taskq_post_type / Q_CALLBACK */
 
 static void gip_speaker_state_send(void);
 #include "usb/device/usb_stack.h"
@@ -430,26 +431,31 @@ static void gip_speaker_state_send(void)
     ds5_report_send_state_raw(vbuf, sizeof(vbuf));
 }
 
-/* 不重启芯片切换模式：只重枚举 USB（对齐 BL616 的"切换后快速生效"）。
- * 失败时调用方回退到 cpu_reset()。*/
+/* 不重启芯片切换模式：只重枚举 USB。
+ *
+ * 必须在任务上下文执行（§11.17.2）：调用点在 BT 回调里，
+ * 而 usb_pause()/usb_start() 会拆/建整个 USB 设备栈并包含 delay，
+ * 在 BT 回调里直接做会失败（debug 版因日志拖慢序列偶然能过，
+ * release 版无日志时必失败）。
+ * 因此这里只存 NV + 投递到 "app_core" 任务里执行。*/
 
+static volatile u8 s_mode_switch_pending;
 
-void ds5_mode_switch_now(u8 mode)
+static void ds5_mode_switch_task(void)
 {
     extern void ds5_bt_tx_suspend(void);
     extern void ds5_bt_tx_resume(void);
     extern void gip_audio_stats_reset(void);
 
-    ds5_mode_cfg_save(mode);
-    ds5_usb_gip_mode = (mode == DS5_MODE_GIP);
+    s_mode_switch_pending = 0;
 
-    /* 1) 先掐断 HID 发送，避免 USB 拆掉期间写队列打满（btprofile qfull） */
+    /* 1) 先掐断 HID 发送，避免 USB 拆掉期间写队列打满 */
     ds5_bt_tx_suspend();
     delay_ms(30);
 
     /* 2) 原地重枚举：端口必须是 1 */
     usb_pause(1);
-    delay_ms(60);              /* 尽量缩短音频中断时间 */
+    delay_ms(60);
     usb_start(1, 0);
 
     /* 3) 统计清零，避免跨模式延续 */
@@ -462,6 +468,26 @@ void ds5_mode_switch_now(u8 mode)
     gip_audio_stats_reset();
 
     ds5_bt_tx_resume();
+}
+
+void ds5_mode_switch_now(u8 mode)
+{
+    if (s_mode_switch_pending) {
+        printf("[DS5_USB]mode switch already pending\n");
+        return;
+    }
+
+    ds5_mode_cfg_save(mode);
+    ds5_usb_gip_mode = (mode == DS5_MODE_GIP);
+    s_mode_switch_pending = 1;
+
+    {
+        int msg[] = {(int)ds5_mode_switch_task, 0};
+        if (os_taskq_post_type("app_core", Q_CALLBACK, 2, msg)) {
+            s_mode_switch_pending = 0;
+            printf("[DS5_USB]post mode switch failed\n");
+        }
+    }
 }
 
 void usb_start(const usb_dev usbfd, u32 class)
