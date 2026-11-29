@@ -353,6 +353,16 @@ u8 gip_audio_alt1_active(void)
     return s_iso_alt1;
 }
 
+/* 切模式后清零统计，避免延续上一模式的计数。*/
+void gip_audio_stats_reset(void)
+{
+    s_mic_under = 0;
+    s_out_pkts = 0;
+    s_out_frames = 0;
+    s_in_pkts = 0;
+    s_last_flow = 0;
+}
+
 u32 gip_audio_in_pkts(void)
 {
     return s_in_pkts;

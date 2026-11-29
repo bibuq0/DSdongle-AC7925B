@@ -955,8 +955,25 @@ void ds5_bt_link_drop(void)
                    sizeof(current_device_addr), current_device_addr);
 }
 
+/* 切模式时暂停 HID 发送：USB 拆掉期间写进去只会产生
+ * btprofile qfull 日志（并可能丢包）。*/
+static volatile u8 g_tx_suspended;
+
+void ds5_bt_tx_suspend(void)
+{
+    g_tx_suspended = 1;
+}
+
+void ds5_bt_tx_resume(void)
+{
+    g_tx_suspended = 0;
+}
+
 void bt_hid_interrupt_send(const u8 *data, u16 size)
 {
+    if (g_tx_suspended) {
+        return;
+    }
     if (!hid_interrupt_cid) return;
     interrupt_element pkt;
     if (!data || size < 4 || size > sizeof(pkt.data) - 1) {

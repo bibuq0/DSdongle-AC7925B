@@ -446,12 +446,32 @@ static void usb_reinit_test_cb(void *priv)
 
 void ds5_mode_switch_now(u8 mode)
 {
+    extern void ds5_bt_tx_suspend(void);
+    extern void ds5_bt_tx_resume(void);
+    extern void gip_audio_stats_reset(void);
+
     ds5_mode_cfg_save(mode);
     ds5_usb_gip_mode = (mode == DS5_MODE_GIP);
 
-    usb_pause(1);          /* 拆掉当前 USB 会话（内部会清 ds5_usb_started） */
-    delay_ms(150);         /* 让主机感知断开 */
-    usb_start(1, 0);       /* 用新模式重新枚举 */
+    /* 1) 先掐断 HID 发送，避免 USB 拆掉期间写队列打满（btprofile qfull） */
+    ds5_bt_tx_suspend();
+    delay_ms(30);
+
+    /* 2) 原地重枚举：端口必须是 1 */
+    usb_pause(1);
+    delay_ms(60);              /* 尽量缩短音频中断时间 */
+    usb_start(1, 0);
+
+    /* 3) 统计清零，避免跨模式延续 */
+    gip_in_try = 0;
+    gip_in_ok = 0;
+    gip_in_fail = 0;
+    g_ds5_audio_rx_bytes = 0;
+    gip_sof_cnt = 0;
+    gip_log_ms = 0;
+    gip_audio_stats_reset();
+
+    ds5_bt_tx_resume();
 }
 
 void usb_start(const usb_dev usbfd, u32 class)
