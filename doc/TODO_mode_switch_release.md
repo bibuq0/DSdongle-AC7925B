@@ -1,64 +1,61 @@
-# TODO：正式版（release）模式切换失败
+# 已解决：模式切换（对齐 BL616，v20.1）
 
-> 记录时间：2026-11-29
-> 状态：**未解决，暂停开发**
-> 相关提交：`dfc01fd`（v18.2，release 标签 `v18.2-release`）
+> 处理时间：2026-11-29
+> 方案：**模式切换 = 让手柄关机（POWER_OFF）+ 等待链路断开 + 整机重启**
+> 相关提交：`v19.0`（改成关机+重启）、`v19.1`（POWER_OFF 投递到任务上下文）、`v20.0`（对齐 BL616 流程 + 清理热切换遗留）、`v20.1`（快速断开判据）
 
-## 现象
-
-| 版本 | 模式切换 |
-|---|---|
-| debug（`DS5_RELEASE_BUILD=0`） | ✅ 连续 7 次 DS↔GIP 全部成功，无死机，GIP 有声 |
-| **release（`DS5_RELEASE_BUILD=1`）** | ❌ **切换失败**（用户实测） |
-
-同一份代码、同一块板，只差日志开关。
-
-## 当前实现（v18.2）
-
-`ds5_mode_switch_now()` 在 BT 回调里只做「存 NV + 投递任务」，真正的拆建在 `app_core`：
+## 最终实现（已实机验证）
 
 ```c
-static void ds5_mode_switch_task(void)
-{
-    ds5_bt_tx_suspend();
-    ds5_audio_set_suspended(1);     /* 音频只在切换窗口内挂起 */
-    ds5_usb_hid_set_suspended(1);
-    gip_stop_timers();
-    gip_audio_force_close();
+/* BT 回调（ds5_hid_input_report）：只存 NV + 投递，立即返回 */
+ds5_mode_cfg_save(mode);
+s_mode_switch_pending = 1;
+os_taskq_post_type("app_core", Q_CALLBACK, 2, msg);
 
-    delay_ms(30);
-    usb_pause(1);                   /* 内部等 SOF 静止 20ms（最多 300ms） */
-    delay_ms(60);
-    usb_start(1, 0);                /* 按 NV 新模式重枚举 */
-
-    gip_audio_stats_reset();
-    ds5_audio_set_suspended(0);      /* 立即恢复：GIP 也要出声 */
-    if (!ds5_usb_gip_mode) ds5_usb_hid_set_suspended(0);
-    ds5_bt_tx_resume();
-}
+/* app_core 任务（对齐 BL616 bt_hid_host_reboot_clean） */
+bt_emitter_cmd_prepare(USER_CTRL_POWER_OFF, 0, NULL);   /* ① 断开（手柄随之关机） */
+while (ds5_bt_link_up() && 超时 1s) delay_ms(20);      /* ② 轮询等链路断开 */
+delay_ms(100);                                          /* ③ */
+cpu_reset();                                            /* ④ 冷启动按新 persona 枚举 */
 ```
 
-## 已知证据
+`ds5_bt_link_up()` 只看 HID 通道（`hid_control_cid` / `hid_interrupt_cid`）——
+层栈的 ACL 标志要晚很多才清，用它判断会每次白等满 1s。
 
-- debug 版日志：`PS+dpad -> mode X` → `usb_pause` → `usb_start` → `controller mode = X (nv)`，全程约 330 ms，BT 链路不断（无 `DISCONNECTION_COMPLETE`）。
-- release 版失败时的具体表现**尚未抓到日志**（release 无日志），需要先做一版「release + 仅切换路径打日志」用于定位。
+## 实测（v20.1）
 
-## 主要假设（按可能性排序）
+```
+15.073  PS held: dpad=6
+15.078  PS+dpad -> mode DS (reboot)
+15.090  mode switch: power off controller (task ctx)
+15.114  HID Interrupt closed / HID Control closed
+15.150  mode switch: link down after 0ms
+15.155  +++++ off 0
+15.255  mode switch: reboot into new persona
+```
 
-1. **时序竞态**：`usb_pause()` 在 release 下更快返回（没有日志拖慢），60 ms 后 `usb_start()` 时 USB 栈尚未完全拆干净 → 重枚举失败。
-   - 验证：把 `delay_ms(60)` 逐步加大到 150 / 300 ms，或改为「等栈内 idle 标志」。
-2. **日志本身改变了调度**：`log_info()` 在任务里是阻塞串口输出，debug 版天然把切换过程拉长，掩盖了竞态。
-3. **`usb_pause` 的 SOF 静默判据在 release 下失效**：`ds5_usb_sof_count()` 依赖 DS 模式 SOF 中断计数，若切到 GIP 后该计数本就恒为 0，等待逻辑会立即通过。
-4. 杰理 USB 栈本身不支持运行中切换 `usb_device_mode()` 的 class（需要先 deinit 再 init，公开 API 未提供）。
+按键→重启 **180 ms**；重启后约 3 s 手柄自动 page 回连（bond 保留）。
 
-## 下一步（恢复开发时按顺序做）
+## 为什么不能热切换（根因）
 
-1. 出「release + 切换路径保留日志」的诊断固件，抓失败瞬间的日志（`usb_pause` 前后、`usb_start` 返回、Windows 是否重新枚举）。
-2. 若确认是时序：把固定 `delay_ms(60)` 改为**轮询等待**（例如等待 USB 栈 `usb_device_mode()` 后的 `ds5_usb_started`/端点状态），或把等待时间加到 200~300 ms 再测。
-3. 查阅杰理 SDK 是否提供 `usb_device_mode` 之外的重枚举 API（如 `usb_device_deinit()`），或参考 SDK 内部 `usb_device_mode()` 在 class 切换时的完整流程。
-4. 兜底方案（已验证可行）：**BL616 式重启**——存 NV 后 `cpu_reset()`，开机按新 persona 枚举，手柄 2~4 秒内自动 page 回连（代价：USB 断开重连一次）。见提交 `1ec8729` 之前的 `v18.0` 实现。
+杰理 USB 设备栈**不支持运行中切换 class**：
+`usb_pause()` 只把 class 设 0，不复位端点/DMA/子模块状态，随后 `usb_start()`
+等于在半拆状态重建 → release 版必失败；debug 版靠串口日志拖慢序列偶然能过。
+当时还会出现 `axi read reserved memory` 复位（残留 ISO/UAC DMA 写已释放缓存）。
 
-## 相关文档
+## 放弃的方案（仅作背景）
 
-- `doc/audio_pipeline_conclusions.md` §11.17（热切换与稳定性修复记录）
-- `doc/pairing_flow.md`（配对/重连流程）
+- v17.1 ~ v17.4：热重枚举（任务上下文 + 完整拆建 + 窗口内挂起音频）
+  - debug 可连切多次，**release 必失败**，且曾出现 axi 复位
+- 相应代码已在 `v20.0` 删除（`ds5_bt_tx_suspend`、`ds5_audio_set_suspended`、
+  `ds5_usb_hid_set_suspended`、`gip_audio_force_close`、`ds5_bt_link_drop`）。
+
+## 对齐 BL616 的对应关系
+
+| BL616 | 我们 |
+|---|---|
+| `check_persona_combo()`（主任务）存 config 后调 `bt_hid_host_reboot_clean()` | BT 回调里只存 NV + 投递 `app_core` |
+| `bt_hid_host_disconnect()` | `USER_CTRL_POWER_OFF`（本栈唯一有效的断开手段） |
+| 轮询等状态回 IDLE/SCANNING（最多 2 s） | 轮询 `ds5_bt_link_up()`（最多 1 s） |
+| `vTaskDelay(100)` | `delay_ms(100)` |
+| `GLB_SW_System_Reset()` | `cpu_reset()` |
