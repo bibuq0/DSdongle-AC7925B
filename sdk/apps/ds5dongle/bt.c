@@ -112,6 +112,40 @@ static void l2cap_packet_handler(u8 packet_type, u16 channel,
  * Call only after stack init and with bt_searching cleared.
  * Raw HID ACL connections need their own state; the SDK's profile-based
  * connection count is not sufficient to decide whether to start scanning. */
+
+/* ===== 是否已有配对过的手柄（持久化）=====
+ * 用途：没有已配对设备时，允许"手柄自己 page 过来"完成配对（PS+Create 即可，
+ * 不必再按电源键）；已有配对时，拒绝陌生手柄的 PS-only 回连。
+ * 清配对（电源键双击）会把它清 0。*/
+#ifndef DS5_BOND_CFG_ID
+#define DS5_BOND_CFG_ID   (CFG_USER_DEFINE_BEGIN + 5)
+#endif
+
+static u8 s_have_bond;
+
+static void ds5_bond_flag_load(void)
+{
+    u8 v = 0;
+    s_have_bond = (syscfg_read(DS5_BOND_CFG_ID, &v, 1) == 1 && v) ? 1 : 0;
+    log_info("paired-flag = %u", s_have_bond);
+}
+
+static void ds5_bond_flag_set(u8 on);
+
+void ds5_bond_flag_confirm(void)
+{
+    if (!s_have_bond) {
+        ds5_bond_flag_set(1);
+        log_info("paired-flag set (first controller)");
+    }
+}
+
+static void ds5_bond_flag_set(u8 on)
+{
+    s_have_bond = on ? 1 : 0;
+    syscfg_write(DS5_BOND_CFG_ID, &s_have_bond, 1);
+}
+
 static void bt_enable_reconnect(void) {
     if (bt_acl_connected || new_pair || bt_get_total_connect_dev()) {
         return;
@@ -577,6 +611,7 @@ static int bt_connection_status_event_handler(void *evt) {
     switch (bt->event) {
         case BT_STATUS_INIT_OK:
             log_info("BT_STATUS_INIT_OK");
+            ds5_bond_flag_load();
 
             bt_ready = true;
             bt_inquiry_result_handle_register(bt_ds5_inquiry_result);
@@ -637,10 +672,13 @@ static int bt_hci_event_handler(void *evt) {
              * 手柄自己 page 过来的（PS 单击）若是未配对设备，会走到这里，
              * 一律拒绝——否则按一下 PS 就能把陌生手柄配进来。
              * 已配对的手柄回连不会触发 SSP（直接用 link key）。*/
-            u8 accept = new_pair ? 1 : 0;
+            u8 accept = (new_pair || !s_have_bond) ? 1 : 0;
             u32 ret = bt_emitter_cmd_prepare(USER_CTRL_PAIR, sizeof(accept), &accept);
             log_info("SSP user confirmation: accept=%u (%s), cmd_ret=0x%x",
-                     accept, new_pair ? "outgoing pairing" : "incoming rejected", ret);
+                     accept,
+                     new_pair ? "outgoing pairing" :
+                     (s_have_bond ? "incoming rejected (already paired)" : "first-time pairing"),
+                     ret);
             break;
         }
         case HCI_EVENT_CONNECTION_COMPLETE:
@@ -734,6 +772,7 @@ void bt_hid_control_get(const u8 reportId)
  * 之后重新上电即进入"接受新手柄"状态，手柄用 PS+Create 即可重配。*/
 void ds5_bt_clear_bonds(void)
 {
+    ds5_bond_flag_set(0);   /* 清配对：允许下次免按键重配 */
     log_info("clear bonds (vm erase), reboot");
     vm_eraser();
     cpu_reset();

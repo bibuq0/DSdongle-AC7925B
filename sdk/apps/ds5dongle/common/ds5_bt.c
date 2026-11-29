@@ -260,6 +260,7 @@ void ds5_hid_control_data(const u8* packet, u16 size)
             log_info("Connected DSE Controller\n");
         } else {
             printf("Connected DS5 Controller\n");
+    ds5_bond_flag_confirm();   /* 已存在可用配对 */
         }
         usb_start(1,0);
     }
