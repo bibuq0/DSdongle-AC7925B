@@ -326,3 +326,12 @@
 #ifndef DS5_INACTIVE_MINUTES
 #define DS5_INACTIVE_MINUTES   30
 #endif
+
+/* 实验：开机 15 秒后做一次"正确端口"的 USB 停/起（usb_pause(1)+usb_start(1,0)），
+ * 验证 USB 栈原地重枚举是否可行（7f06ee6 的快速切模式方案基础）。*/
+#ifndef DS5_TEST_USB_REINIT
+#define DS5_TEST_USB_REINIT     1
+#endif
+#ifndef DS5_TEST_USB_REINIT_MS
+#define DS5_TEST_USB_REINIT_MS  15000
+#endif
