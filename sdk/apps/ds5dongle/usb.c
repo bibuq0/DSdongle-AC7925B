@@ -451,6 +451,25 @@ static u8 ds5_mode_rec_read(struct ds5_mode_rec *r)
     return 1;
 }
 
+/* 切换流程追踪：每走一步写一个小标记，重启后用手柄灯条颜色显示。
+ * release 版没有串口日志，这是唯一能看到“卡在哪一步”的手段。
+ * 1=进入保存 2=保存完成 3=关机报告已发 4=链路已断 */
+#define DS5_DBG_CFG_ID   (CFG_USER_DEFINE_BEGIN + 7)
+
+void ds5_dbg_mark(u8 v)
+{
+    syscfg_write(DS5_DBG_CFG_ID, &v, 1);
+}
+
+u8 ds5_dbg_read(void)
+{
+    u8 v = 0;
+    if (syscfg_read(DS5_DBG_CFG_ID, &v, 1) != 1) {
+        return 0;
+    }
+    return v;
+}
+
 u8 ds5_mode_cfg_valid(void)
 {
     struct ds5_mode_rec r;
@@ -537,10 +556,13 @@ static void ds5_mode_switch_task(void *priv)
         s_mode_switch_req = 0;
 
         /* ① 写 NV（带读回校验）；失败就不重启，保持旧模式 */
+        ds5_dbg_mark(1);
         if (ds5_mode_cfg_save_verified(mode)) {
             log_error("mode cfg save failed, abort switch");
+            ds5_dbg_mark(9);          /* 9 = 保存失败 */
             continue;
         }
+        ds5_dbg_mark(2);
         delay_ms(300);               /* 等 Flash 落盘 */
 
         /* ② 给手柄发关机特性报告（对齐 BL616 usb_wake.c）。
@@ -554,6 +576,7 @@ static void ds5_mode_switch_task(void *priv)
             for (try = 0; try < 3; try++) {
                 if (ds5_bt_power_off_controller() == 0) {
                     log_info("mode switch: HID power-off report sent (%d)", try);
+                    ds5_dbg_mark(3);
                 } else {
                     log_error("mode switch: control channel not ready");
                 }
@@ -569,6 +592,7 @@ static void ds5_mode_switch_task(void *priv)
                 }
                 if (!ds5_bt_link_up()) {
                     log_info("mode switch: link down");
+                    ds5_dbg_mark(4);
                     break;
                 }
             }

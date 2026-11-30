@@ -296,6 +296,26 @@ void ds5_bt_resend_state(void)
     ds5_report_send_state(&init_state);
 }
 
+/* 临时诊断：把切换流程的最后一个标记用灯条颜色告诉用户。
+ * 1=红 2=绿 3=蓝 4=黄 9=紫（保存失败）；0/其他=白（正常）*/
+static void ds5_apply_debug_color(void)
+{
+    extern u8 ds5_dbg_read(void);
+    extern void ds5_dbg_mark(u8 v);
+    u8 m = ds5_dbg_read();
+
+    ds5_dbg_mark(0);          /* 只显示一次 */
+
+    switch (m) {
+    case 1: init_state.LedRed = 255; init_state.LedGreen = 0;   init_state.LedBlue = 0;   break;
+    case 2: init_state.LedRed = 0;   init_state.LedGreen = 255; init_state.LedBlue = 0;   break;
+    case 3: init_state.LedRed = 0;   init_state.LedGreen = 0;   init_state.LedBlue = 255; break;
+    case 4: init_state.LedRed = 255; init_state.LedGreen = 255; init_state.LedBlue = 0;   break;
+    case 9: init_state.LedRed = 255; init_state.LedGreen = 0;   init_state.LedBlue = 255; break;
+    default: break;           /* 保持白色 */
+    }
+}
+
 void ds5_on_connected(void)
 {
     usb_deferred_disc_cancel();
@@ -303,6 +323,7 @@ void ds5_on_connected(void)
     bt_hid_control_get(0x09);
     bt_hid_control_get(0x20);
     bt_hid_control_get(0x22);
+    ds5_apply_debug_color();
     ds5_report_send_state(&init_state);
 }
 
