@@ -25,6 +25,17 @@
 | `doc/ds_mode_bl616_alignment.md` | **DS 模式与 BL616 的逐项差异、优先级待办** |
 | `tools/build_opus_nolto.ps1` | 非 LTO 版 libopus 重建脚本（当前不使用，见文档 §13.3） |
 
+## 模式切换（2026-11-30 实测结论，不要忘）
+
+- **两种手段都能让手柄快速关机**（都是正常行为，不是巧合）：
+  1. `bt_emitter_cmd_prepare(USER_CTRL_POWER_OFF, 0, NULL)`（关本地蓝牙）；
+  2. HID 特性报告 `0x08`、payload[0]=`0x02`（对齐 BL616 `usb_wake.c:55`）。
+- **所以「手柄 5 秒才关机」不是手段不行，而是命令没真正发出去**：
+  常见于命令还在队列/未上空（或调用位置/时机不对）就被复位；手柄只能等 supervision timeout（约 5s）
+  自己判断掉线。排查时先确认「命令有没有真的发出」，而不是换手段。
+- 不要再加 `HCI Disconnect(USER_CTRL_DISCONNECTION_HCI)` / `关蓝牙` 作为切模式的兜底：
+  实测 `rc=0` 但只关本地通道，不上空（日志可见 `wait_lmp_empty: super_timeout`）。
+
 ## 硬件事实（不要改动）
 
 - 板子 V1：8 MB flash（GD25Q64）+ **8 MB DDR**；DDR 里跑代码与堆，片内 ram0 只放数据/BSS；
