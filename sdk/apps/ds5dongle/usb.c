@@ -540,6 +540,8 @@ static volatile u8 s_mode_switch_target;   /* 目标模式 */
 /* 独立任务轮询请求，不依赖 os_taskq投递。
  * 实测：release 版在 GIP 负载下「post 到 app_core」会失败，
  * 导致 GIP→DS 一直切不成（debug 版因日志延迟偶然成功）。*/
+static void gip_stop_timers(void);
+
 static void ds5_mode_switch_task(void *priv)
 {
     (void)priv;
@@ -555,7 +557,14 @@ static void ds5_mode_switch_task(void *priv)
         mode = s_mode_switch_target;
         s_mode_switch_req = 0;
 
-        /* ① 写 NV（带读回校验）；失败就不重启，保持旧模式 */
+        /* ① 先把 GIP 的活动停掉（定时器 + ISO 音频）。
+         * 实测：GIP 档下直接写 NV（flash）会把系统卡住（LED 常亮）、
+         * 连追踪标记都写不进去；先停掉 ISO/定时器后再写就正常。*/
+        gip_stop_timers();
+        gip_audio_force_close();
+        delay_ms(30);
+
+        /* ② 写 NV（带读回校验）；失败就不重启，保持旧模式 */
         ds5_dbg_mark(1);
         if (ds5_mode_cfg_save_verified(mode)) {
             log_error("mode cfg save failed, abort switch");
@@ -604,6 +613,18 @@ static void ds5_mode_switch_task(void *priv)
         delay_ms(300);               /* 协议栈收尾 */
         log_info("mode switch: reboot into new persona");
         cpu_reset();
+    }
+}
+
+static void gip_stop_timers(void)
+{
+    if (gip_tick_timer) {
+        sys_timer_del(gip_tick_timer);
+        gip_tick_timer = 0;
+    }
+    if (gip_us_timer_id) {
+        sys_usec_timer_del(gip_us_timer_id);
+        gip_us_timer_id = 0;
     }
 }
 

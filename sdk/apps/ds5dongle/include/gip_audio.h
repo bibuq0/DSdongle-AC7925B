@@ -48,3 +48,5 @@ u32 gip_audio_mic_under(void);
 u32 gip_mic_take_48k(s16 *out, u32 n);
 
 #endif
+
+void gip_audio_force_close(void);

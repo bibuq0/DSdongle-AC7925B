@@ -348,6 +348,23 @@ void gip_audio_set_alt(struct usb_device_t *usb_device, u32 alt)
     }
 }
 
+/* 切模式前强制关闭 ISO：残留的 ISO 中断/DMA 会在 flash 写入期间
+ * 抢总线/抢中断，实测在 GIP 档写 NV 会直接把系统卡住。*/
+void gip_audio_force_close(void)
+{
+    const usb_dev usb_id = 1;
+
+    if (!s_iso_alt1) {
+        return;
+    }
+    s_iso_alt1 = 0;
+    usb_clr_intr_rxe(usb_id, GIP_ISO_EP_OUT);
+    usb_g_set_intr_hander(usb_id, GIP_ISO_EP_OUT | USB_DIR_OUT, NULL);
+    usb_clr_intr_txe(usb_id, GIP_ISO_EP_IN);
+    usb_g_set_intr_hander(usb_id, GIP_ISO_EP_IN | USB_DIR_IN, NULL);
+    usb_g_isr_wait_exit(usb_id);
+}
+
 u8 gip_audio_alt1_active(void)
 {
     return s_iso_alt1;
