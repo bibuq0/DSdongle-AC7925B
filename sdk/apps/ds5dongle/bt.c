@@ -1012,16 +1012,48 @@ void ds5_bt_clear_bonds(void)
     cpu_reset();
 }
 
-void ds5_bt_link_drop(void)
+static u8 ds5_bt_addr_valid(void)
 {
-    if (!current_device_addr[0] && !current_device_addr[1] &&
-        !current_device_addr[2] && !current_device_addr[3] &&
-        !current_device_addr[4] && !current_device_addr[5]) {
-        return;
+    int i;
+    for (i = 0; i < 6; i++) {
+        if (current_device_addr[i]) {
+            return 1;
+        }
     }
-    log_info("BT link drop (mode switch)");
-    bt_cmd_prepare(USER_CTRL_DISCONNECTION_HCI,
-                   sizeof(current_device_addr), current_device_addr);
+    return 0;
+}
+
+/* 对齐 BL616 的 bt_conn_disconnect()：**给手柄发 HCI Disconnect（reason 0x13）**。
+ * 手柄收到这个应答后会自己立刻关机（BL616 就是这样）。
+ * 对比：USER_CTRL_POWER_OFF = 关本地蓝牙，不发断开包，手柄只能等 supervision
+ * timeout（~5s）才发现掉线——就是「5 秒才关机」的来源。
+ * 返回 0 = 已提交成功。*/
+u32 ds5_bt_request_disconnect(void)
+{
+    u32 rc;
+
+    /* 注：本 SDK 未导出 bt_emitter_cmd_prepare_for_addr，用 bt_cmd_prepare 带地址版本 */
+    if (ds5_bt_addr_valid()) {
+        rc = bt_cmd_prepare(USER_CTRL_DISCONNECTION_HCI,
+                            sizeof(current_device_addr), current_device_addr);
+        if (rc == 0) {
+            return 0;
+        }
+    } else {
+        rc = bt_emitter_cmd_prepare(USER_CTRL_DISCONNECTION_HCI, 0, NULL);
+        if (rc == 0) {
+            return 0;
+        }
+    }
+
+    /* 再退一步：底层断开（跳过协议收尾）*/
+    return bt_emitter_cmd_prepare(USER_CTRL_DETACH, 0, NULL);
+}
+
+/* 最后手段：关本地蓝牙（等于拔掉链路，手柄靠超时发现）*/
+u32 ds5_bt_force_radio_off(void)
+{
+    return bt_emitter_cmd_prepare(USER_CTRL_POWER_OFF, 0, NULL);
 }
 
 void bt_hid_interrupt_send(const u8 *data, u16 size)

@@ -407,31 +407,76 @@ static int uac_mic_tx_handler(void *priv, void *data, int size)
 #define DS5_MODE_DS     0
 #define DS5_MODE_GIP    1
 
+/* NV 记录：4 字节 magic + mode + 校验字。
+ * 原来只存 1 字节模式，且「读失败」被当成 DS，导致：
+ *   1) 切到 DS 时写失败也被校验当成“成功”；
+ *   2) 已是目标模式的判断误判（GIP→DS 直接 return）。*/
+struct ds5_mode_rec {
+    u8 m0;
+    u8 m1;
+    u8 mode;
+    u8 chk;
+};
+
+#define DS5_MODE_REC_M0  'D'
+#define DS5_MODE_REC_M1  '5'
+
+static u8 ds5_mode_rec_make(struct ds5_mode_rec *r, u8 mode)
+{
+    r->m0 = DS5_MODE_REC_M0;
+    r->m1 = DS5_MODE_REC_M1;
+    r->mode = (mode == DS5_MODE_GIP) ? DS5_MODE_GIP : DS5_MODE_DS;
+    r->chk = (u8)(r->m0 ^ r->m1 ^ r->mode ^ 0xA5);
+    return 0;
+}
+
+/* 返回 0 = 无效/NV 里没有或校验不过 */
+static u8 ds5_mode_rec_read(struct ds5_mode_rec *r)
+{
+    struct ds5_mode_rec t;
+
+    if (syscfg_read(DS5_MODE_CFG_ID, &t, sizeof(t)) != sizeof(t)) {
+        return 0;
+    }
+    if (t.m0 != DS5_MODE_REC_M0 || t.m1 != DS5_MODE_REC_M1) {
+        return 0;
+    }
+    if (t.chk != (u8)(t.m0 ^ t.m1 ^ t.mode ^ 0xA5)) {
+        return 0;
+    }
+    if (t.mode != DS5_MODE_DS && t.mode != DS5_MODE_GIP) {
+        return 0;
+    }
+    *r = t;
+    return 1;
+}
+
+u8 ds5_mode_cfg_valid(void)
+{
+    struct ds5_mode_rec r;
+    return ds5_mode_rec_read(&r);
+}
+
 u8 ds5_mode_cfg_load(void)
 {
-    u8 v = 0xFF;
-    if (syscfg_read(DS5_MODE_CFG_ID, &v, 1) != 1) {
-        return DS5_MODE_DS;         /* 未写过：默认 DS */
+    struct ds5_mode_rec r;
+
+    if (!ds5_mode_rec_read(&r)) {
+        return DS5_MODE_DS;         /* 没有有效记录：默认 DS */
     }
-    return (v == DS5_MODE_GIP) ? DS5_MODE_GIP : DS5_MODE_DS;
+    return (r.mode == DS5_MODE_GIP) ? DS5_MODE_GIP : DS5_MODE_DS;
 }
 
-void ds5_mode_cfg_save(u8 mode)
-{
-    syscfg_write(DS5_MODE_CFG_ID, &mode, 1);
-}
-
-/* 写入并**读回校验**。实测：release 版（无日志）写完立即复位会出现
- * “模式没变”或“卡死（LED 常亮）”——NV 还没落盘就被复位打断。
- * debug 版靠串口日志的延迟偶然正常，所以两版表现不一致。
- * 返回 0 = 确认已写入。*/
 u8 ds5_mode_cfg_save_verified(u8 mode)
 {
+    struct ds5_mode_rec w, r;
     int i;
 
+    ds5_mode_rec_make(&w, mode);
+
     for (i = 0; i < 3; i++) {
-        if (syscfg_write(DS5_MODE_CFG_ID, &mode, 1) == 1 &&
-            ds5_mode_cfg_load() == mode) {
+        if (syscfg_write(DS5_MODE_CFG_ID, &w, sizeof(w)) == sizeof(w) &&
+            ds5_mode_rec_read(&r) && r.mode == w.mode) {
             return 0;
         }
         delay_ms(30);
@@ -478,13 +523,25 @@ static void ds5_mode_switch_task(void)
     s_mode_switch_pending = 0;
 
     if (ds5_mode_cfg_save_verified(mode)) {
-        log_error("mode cfg save failed");
+        /* 保存失败：不重启，保持旧模式（避免“重启了但还是旧模式”）*/
+        log_error("mode cfg save failed, abort switch");
+        return;
     }
     /* 等 NV/Flash 真正落盘 */
     delay_ms(300);
 
-    log_info("mode switch: power off controller (task ctx)");
-    bt_emitter_cmd_prepare(USER_CTRL_POWER_OFF, 0, NULL);
+    /* 对齐 BL616：先发 HCI Disconnect（手柄收到后立刻自己关机）。
+     * 只有它失败/链路仍在时才退回「关本地蓝牙」（手柄靠超时发现，~5s）。*/
+    {
+        extern u32 ds5_bt_request_disconnect(void);
+        extern u32 ds5_bt_force_radio_off(void);
+        u32 rc = ds5_bt_request_disconnect();
+        log_info("mode switch: HCI disconnect rc=%u", rc);
+        if (rc != 0) {
+            rc = ds5_bt_force_radio_off();
+            log_info("mode switch: radio off fallback rc=%u", rc);
+        }
+    }
 
     /* 等待链路真正断开（最多 1s） */
     {
@@ -513,7 +570,7 @@ void ds5_mode_switch_now(u8 mode)
     if (s_mode_switch_pending) {
         return;
     }
-    if (ds5_mode_cfg_load() == mode) {
+    if (ds5_mode_cfg_valid() && ds5_mode_cfg_load() == mode) {
         log_info("mode switch: already %s, ignore",
                  (mode == DS5_MODE_GIP) ? "GIP" : "DS");
         return;
