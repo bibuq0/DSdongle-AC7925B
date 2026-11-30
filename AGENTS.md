@@ -35,6 +35,13 @@
   自己判断掉线。排查时先确认「命令有没有真的发出」，而不是换手段。
 - 不要再加 `HCI Disconnect(USER_CTRL_DISCONNECTION_HCI)` / `关蓝牙` 作为切模式的兜底：
   实测 `rc=0` 但只关本地通道，不上空（日志可见 `wait_lmp_empty: super_timeout`）。
+- **GIP 档下不能写 flash**（`syscfg_write`/NV 会把系统直接卡死，LED 常亮，连追踪标记都写不进去）；
+  模式切换因此**全程不写 flash**：目标模式存 **RTC 域寄存器 R3_RTC_DAT0..3**（软复位保留），
+  开机最早期（`app_main`，USB/BT/音频都没起）再用 `ds5_mode_cfg_save_verified()` 落盘。
+- **切模式的任务不能靠 `os_taskq_post_type`**：GIP 负载下会失败（release 无日志看不到），
+  已改成独立任务（`mode_switch`）轮询标志。
+- 已知残留：**GIP→DS 时手柄会等 5s 超时才关机**（模式切换本身正确）。
+  原因：GIP 档下 HID 特性报告卡在 L2CAP 发送队列（无 credit）；已试直发、LMP 断开、调整顺序均无效。
 
 ## 硬件事实（不要改动）
 

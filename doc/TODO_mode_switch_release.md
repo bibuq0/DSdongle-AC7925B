@@ -1,66 +1,75 @@
-# 已解决：模式切换（对齐 BL616，v20.3 定稿）
+# 已解决：模式切换（v22.0 定稿）
 
-> 处理时间：2026-11-29
-> 方案：**让手柄关机（POWER_OFF）+ 等待链路断开 + 整机重启**，全部动作在 `app_core` 任务里执行
-> 验证：**release 版实机正常**（debug 版不再作为判据依据）
+> 最后更新：2026-11-30
+> 方案：**RTC 域寄存器跨复位传目标模式 + 手柄关机 + 整机重启**；切换过程**完全不写 flash**
+> 状态：双向切换稳定（release 实机）；已知残留：**GIP→DS 时手柄要 5s 才关机**（模式切换本身正确）
 
-## 最终实现（v20.3）
+## 最终实现
 
 ```c
-/* BT 回调：只记目标模式 + 投递，不做任何耗时操作 */
-s_pending_mode = mode;
-s_mode_switch_pending = 1;
-os_taskq_post_type("app_core", Q_CALLBACK, 2, msg);
+/* BT 回调（ds5_hid_input_report）：只置标志，零耗时 */
+s_mode_switch_target = mode;
+s_mode_switch_req = 1;
 
-/* app_core 任务 */
-ds5_mode_cfg_save_verified(mode);   /* ① 写 NV + 读回校验（最多 3 次） */
-delay_ms(300);                       /* ② 等 Flash 落盘 */
-bt_emitter_cmd_prepare(USER_CTRL_POWER_OFF, 0, NULL);  /* ③ 手柄关机、链路立断 */
-while (ds5_bt_link_up() && 超时 1s) delay_ms(20);      /* ④ 等 HID 通道关闭 */
-delay_ms(500);                       /* ⑤ 协议栈断开收尾 */
-cpu_reset();                         /* ⑥ 冷启动按新 persona 枚举 */
+/* 独立任务 mode_switch（轮询 10ms） */
+1. 写 RTC 域寄存器 R3_RTC_DAT0..3 = {0x5A, 0xA5, mode, chk}
+2. 发 HID 特性报告 0x08 / payload[0]=0x02（对齐 BL616 usb_wake.c:55）
+   - 最多 3 次，每次等 400ms 看链路是否断
+3. gip_stop_timers() / gip_audio_force_close() / usb_pause(1)
+4. delay 300ms → cpu_reset()
+
+/* 开机最早期（app_main） */
+ds5_mode_boot_apply(): 读 RTC，有效则在此时（USB/BT/音频都没起）写回 NV，然后清 RTC
 ```
 
-`ds5_bt_link_up()` 只看 HID 通道（`hid_control_cid` / `hid_interrupt_cid`）。
+## 关键约束（踩过的坑）
 
-## 实测
+| 事实 | 后果 |
+|---|---|
+| **GIP 档下写 flash（syscfg_write / NV）会把系统卡死** | 所以切换路径**一行 flash 都不写**，目标模式只存 RTC |
+| 写 flash 必须在干净上下文 | 所以 NV 落盘放到开机最早期（`app_main`） |
+| 回调里不能做耗时操作 | 组合键只置标志，一切在独立任务里做 |
+| `os_taskq_post_type("app_core")` 在 GIP 负载下会失败 | 所以改成**独立任务轮询**，不依赖 taskq |
 
-```
-15.073  PS held: dpad=6
-15.078  PS+dpad -> mode DS (reboot)
-15.090  mode switch: power off controller (task ctx)
-15.114  HID Interrupt closed / HID Control closed
-15.150  mode switch: link down after 0ms
-15.155  +++++ off 0
-15.255  mode switch: reboot into new persona
-```
+## 手柄关机：可用手段与残留问题
 
-按键→重启 ~180 ms（新增的 300+500 ms 落盘/收尾等待后约 0.8 s）；重启后 ~3 s 手柄自动 page 回连。
+两种手段都能让手柄快速关机（已实测）：
 
-## 为什么 release 版一直不行（关键结论）
+1. `bt_emitter_cmd_prepare(USER_CTRL_POWER_OFF, 0, NULL)`（关本地蓝牙）
+2. HID 特性报告 `0x08` + payload[0]=`0x02`（BL616 `usb_wake.c:55` 同款）
 
-1. **杰理 USB 设备栈不支持运行中切换 class**：`usb_pause()` 只改 class，不复位端点/DMA；
-   `usb_start()` 在半拆状态重建 → release 必失败，还会出 `axi read reserved memory`。
-2. **BT 回调里不能做耗时/阻塞操作**：
-   - 写 NV（Flash）会打乱协议栈时序 → POWER_OFF 丢失（手柄 5 s 才断）、模式写不进去；
-   - 在回调里直接发 POWER_OFF 也会 5 s 才生效；
-   - 回调里跑 `opus_decode` 会栈溢出；回调里拆/建 USB 会 `div0_err`。
-3. **debug 版靠串口日志的阻塞延迟掩盖了竞态**，所以“debug 好、release 坏”。
-   结论：**一律以 release 版表现为判据依据**。
+**所以「手柄 5 秒才关机」不是手段不行，而是命令没真正上空**。
+
+已知现象：
+
+- **DS→GIP**：一直能 1s 内关机。原因：DS 档有 0x31/0x39 数据流，L2CAP **credit 持续流动**，报告能发出去。
+- **GIP→DS**：报告卡在发送队列，手柄只能等 5s 超时。
+
+已尝试且**无效**的方案（不要重复）：
+
+| 尝试 | 结果 |
+|---|---|
+| 控制包直发 `l2cap_send` 优先 | 无 credit 时直发也被拒，仍 5s |
+| `USER_CTRL_DISCONNECTION_HCI` | 返回 0 但只关本地通道（`wait_lmp_empty: super_timeout`），不上空 |
+| `lmp_hci_disconnect(handle, 0x13)` | 未生效（handle 取到但断开没发生） |
+| 发报告前先静默 GIP | 反而断了 credit，必定 5s |
+| 发报告后再静默（v23.1） | 仍实测 5s |
+
+结论：**GIP 档下这条特性报告的发送时机不可控**，当前接受 5s（模式切换本身正确）。
+后续可选方向：换用 interrupt 通道发输出报告（该通道在 GIP 档一定活着），或接受超时。
+
+## 一直有效的经验
+
+- **杰理 USB 设备栈不支持运行中切换 class**：`usb_pause()` 只改 class，不复位端点/DMA；release 版热重枚举必失败。
+- **debug 版不能作为判据依据**：串口日志的阻塞延迟会掩盖竞态。
+- **NV 读写的存在性不可靠**：读回校验可能命中缓存，复位后才能真正取信。
 
 ## 对齐 BL616
 
 | BL616 | 我们 |
 |---|---|
-| `check_persona_combo()`（主任务）存 config 后调 `bt_hid_host_reboot_clean()` | BT 回调只存目标模式 + 投递 `app_core` |
-| `config_save()`（带校验） | `ds5_mode_cfg_save_verified()`（写入 + 读回校验） |
-| `bt_hid_host_disconnect()` | `USER_CTRL_POWER_OFF`（本栈唯一有效的断开手段，代价是手柄关机） |
-| 轮询等状态回 IDLE/SCANNING | 轮询 `ds5_bt_link_up()` |
-| `vTaskDelay(100)` | `delay_ms(500)`（给协议栈收尾） |
+| `check_persona_combo()`（主任务） | BT 回调只置标志，独立任务执行 |
+| `config_save()`（同步 NVS） | RTC 传递 + 开机早期写 NV（GIP 档不能写 flash） |
+| `bt_conn_disconnect()`（HCI Disconnect） | HID 特性报告 0x08（2、手柄关机）；DS→GIP 可靠，GIP→DS 受 credit 影响 |
+| 轮询等状态回 IDLE | 轮询 HID 通道关闭 |
 | `GLB_SW_System_Reset()` | `cpu_reset()` |
-
-## 已废弃的方案（仅作背景）
-
-- v17.1 ~ v17.4：热重枚举（任务上下文 + 完整拆建 + 窗口内挂起音频）——debug 可用、release 必失败。
-  对应代码已删：`ds5_bt_tx_suspend`、`ds5_audio_set_suspended`、`ds5_usb_hid_set_suspended`、
-  `gip_audio_force_close`、`ds5_bt_link_drop`。

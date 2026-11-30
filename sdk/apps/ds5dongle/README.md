@@ -54,29 +54,39 @@
 
 > GIP 必须**全速**（`usb_ds5_power_init = 0x40`）：高速下 1 ms 帧变微帧，48 kHz 音频节拍被除以 1000。
 
-### 模式切换（对齐 BL616：关手柄 + 整机重启）
+### 模式切换（RTC 传递 + 手柄关机 + 整机重启）
 
-`PS + 左 = DS`、`PS + 右 = GIP`。**切换会让手柄关机并重启板子**：
+`PS + 左 = DS`、`PS + 右 = GIP`。**切换会让手柄关机并重启板子**，重启后按 PS 回连（bond 保留）。
 
 ```c
-/* BT 回调：只记目标模式 + 投递，零耗时 */
-s_pending_mode = mode;
-os_taskq_post_type("app_core", Q_CALLBACK, 2, msg);
+/* BT 回调：只置标志，零耗时 */
+s_mode_switch_target = mode;
+s_mode_switch_req = 1;
 
-/* app_core 任务（对齐 BL616 bt_hid_host_reboot_clean） */
-ds5_mode_cfg_save_verified(mode);   /* 写 NV + 读回校验 */
-delay_ms(300);                       /* 等 Flash 落盘 */
-bt_emitter_cmd_prepare(USER_CTRL_POWER_OFF, 0, NULL);  /* 手柄关机、链路立断 */
-轮询等 HID 通道关闭（最多 1s）;
-delay_ms(500);                       /* 协议栈断开收尾 */
-cpu_reset();                         /* 冷启动按新 persona 枚举 */
+/* 独立任务 mode_switch（十毫秒轮询）：全程不写 flash */
+1. 写 RTC 域寄存器 R3_RTC_DAT0..3 = {0x5A, 0xA5, mode, chk}
+2. 发 HID 特性报告 0x08 / payload[0]=0x02（对齐 BL616 usb_wake.c:55），最多 3 次
+3. gip_stop_timers() / gip_audio_force_close() / usb_pause(1)
+4. delay 300ms → cpu_reset()
+
+/* 开机最早期（app_main，USB/BT/音频都没起） */
+ds5_mode_boot_apply()：读 RTC→有效则写回 NV→清 RTC
 ```
 
-- 按键到重启 **约 0.8 s**，重启后约 **3 s** 手柄自动 page 回连（bond 保留，不需重配）；
-- 为什么不热重枚举：杰理 USB 设备栈**不支持运行中切换 class**（`usb_pause()` 只改 class，
-  不复位端点/DMA），release 版必失败，且曾触发 `axi read reserved memory` 复位。详见
-  `doc/TODO_mode_switch_release.md`；
-- 两模式仍需**同速**（都全速），但不再是切换成功的前提（重启后重新枚举）。
+## 为什么这么绕（三个硬约束）
+
+| 约束 | 原因 |
+|---|---|
+| **切换路径一行 flash 都不写** | GIP 档下 `syscfg_write`/NV 会把系统直接卡死（LED 常亮）；目标模式改存 RTC 域 |
+| **不能靠 `os_taskq_post_type`** | GIP 负载下投递会失败，release 无日志看不到 → 改独立任务轮询 |
+| **不能热重枚举 USB** | 杰理 USB 设备栈不支持运行中切 class，release 必失败（详见 `doc/TODO_mode_switch_release.md`） |
+
+## 已知残留：GIP→DS 手柄要等 5s 才关机
+
+- 模式切换本身**正确**，只是手柄关机晚；DS→GIP 一直是 **1s 内**关机。
+- 原因：手柄关机靠 HID 特性报告，而报告要等 L2CAP credit 才发得出；
+  DS 档数据流在跑、credit 在流动，GIP→DS 时队列没新数据 → credit 不再产生 → 报告卡住。
+- 已试无效：控制包直发、`USER_CTRL_DISCONNECTION_HCI`、`lmp_hci_disconnect(0x13)`、调整发送/静默顺序。
 
 ## 工程约束（很重要）
 
