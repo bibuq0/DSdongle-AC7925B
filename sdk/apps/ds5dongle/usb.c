@@ -474,12 +474,18 @@ u8 ds5_mode_cfg_save_verified(u8 mode)
 
     ds5_mode_rec_make(&w, mode);
 
-    for (i = 0; i < 3; i++) {
-        if (syscfg_write(DS5_MODE_CFG_ID, &w, sizeof(w)) == sizeof(w) &&
-            ds5_mode_rec_read(&r) && r.mode == w.mode) {
+    /* 注意：不能写完立刻读回就当成功——VM 可能还在缓存/整理中。
+     * 实测过“校验通过但重启后读到旧值”（目标模式丢失）。
+     * 因此：写 → 等 500ms → 再校验；不对就重写一次。*/
+    for (i = 0; i < 2; i++) {
+        if (syscfg_write(DS5_MODE_CFG_ID, &w, sizeof(w)) != sizeof(w)) {
+            log_error("mode cfg write ret %d", i);
+        }
+        delay_ms(500);
+        if (ds5_mode_rec_read(&r) && r.mode == w.mode) {
             return 0;
         }
-        delay_ms(30);
+        log_error("mode cfg verify failed (try %d)", i);
     }
     return 1;
 }
@@ -537,28 +543,38 @@ static void ds5_mode_switch_task(void *priv)
         }
         delay_ms(300);               /* 等 Flash 落盘 */
 
-        /* ② 给手柄发关机特性报告（对齐 BL616 usb_wake.c） */
+        /* ② 给手柄发关机特性报告（对齐 BL616 usb_wake.c）。
+         * 报告是入队后由协议栈发出：若没真正发出去，手柄会在丢链后
+         * 5s 才自己关机。所以「发一次 → 等链路断 → 没断就重发」。*/
         {
             extern u8 ds5_bt_power_off_controller(void);
-            if (ds5_bt_power_off_controller() == 0) {
-                log_info("mode switch: HID power-off report sent");
-            } else {
-                log_error("mode switch: control channel not ready");
-            }
-        }
-
-        /* ③ 等链路断开（最多 1s） */
-        {
             extern u8 ds5_bt_link_up(void);
-            int i;
-            for (i = 0; i < 50; i++) {
+            int try;
+
+            for (try = 0; try < 3; try++) {
+                if (ds5_bt_power_off_controller() == 0) {
+                    log_info("mode switch: HID power-off report sent (%d)", try);
+                } else {
+                    log_error("mode switch: control channel not ready");
+                }
+                /* 等 400ms：手柄收到关机命令会很快断链 */
+                {
+                    int i;
+                    for (i = 0; i < 20; i++) {
+                        if (!ds5_bt_link_up()) {
+                            break;
+                        }
+                        delay_ms(20);
+                    }
+                }
                 if (!ds5_bt_link_up()) {
+                    log_info("mode switch: link down");
                     break;
                 }
-                delay_ms(20);
             }
-            log_info("mode switch: link %s after %dms",
-                     ds5_bt_link_up() ? "still up" : "down", i * 20);
+            if (ds5_bt_link_up()) {
+                log_error("mode switch: link still up after retries");
+            }
         }
 
         delay_ms(300);               /* 协议栈收尾 */
@@ -569,7 +585,9 @@ static void ds5_mode_switch_task(void *priv)
 
 void ds5_mode_switch_start(void)
 {
-    os_task_create(ds5_mode_switch_task, NULL, 9, 1024, 0, "mode_switch");
+    /* 栈不能太小：这个任务里要跑 flash 写、log 变参、HID 包构造。
+     * 1KB 时在 release/GIP 负载下曾出现异常复位（手柄 5s 后才关机、模式没变）。*/
+    os_task_create(ds5_mode_switch_task, NULL, 9, 4096, 0, "mode_switch");
 }
 
 /* 模式切换请求（BT 回调里只置标志）。
