@@ -142,6 +142,14 @@ void app_main(void)
     printf("\n\n\n ------------ds5dongle run %s %s-------------\n\n\n", __DATE__, __TIME__);
     printf("[DS5]inactive timeout = %d min (0=off)\n", DS5_INACTIVE_MINUTES);
 
+    /* 上一次切模式的目标存在 RTC 域：趁现在（USB/GIP/音频都没起）
+     * 安全地写回 NV。GIP 档下直接写 flash 会卡死系统，所以切模式当年
+     * 只写 RTC，到这里才落盘。*/
+    {
+        extern void ds5_mode_boot_apply(void);
+        ds5_mode_boot_apply();
+    }
+
     struct intent it;
     init_intent(&it);
     it.name = "bt";

@@ -456,6 +456,54 @@ static u8 ds5_mode_rec_read(struct ds5_mode_rec *r)
  * 1=进入保存 2=保存完成 3=关机报告已发 4=链路已断 */
 #define DS5_DBG_CFG_ID   (CFG_USER_DEFINE_BEGIN + 7)
 
+#include "asm/power/p33/p33_sfr.h"
+
+/* ===== 跨复位传递目标模式（RTC 域寄存器） =====
+ * 实测：GIP 档下不管怎么静默外设，一写 flash（NV）就把系统卡死。
+ * 所以切模式**不写 flash**：目标模式写进 RTC 数据寄存器（软复位保留），
+ * 开机时再在干净上下文（USB/GIP 都没起）里落到 NV。*/
+#define DS5_RTC_DAT0    R3_RTC_DAT0
+#define DS5_RTC_DAT1    R3_RTC_DAT1
+#define DS5_RTC_DAT2    R3_RTC_DAT2
+#define DS5_RTC_DAT3    R3_RTC_DAT3
+
+static void ds5_mode_ret_write(u8 mode)
+{
+    u8 m0 = 0x5A;
+    u8 m1 = 0xA5;
+    u8 chk = (u8)(m0 ^ m1 ^ mode ^ 0x3C);
+
+    p33_tx_1byte(DS5_RTC_DAT0, m0);
+    p33_tx_1byte(DS5_RTC_DAT1, m1);
+    p33_tx_1byte(DS5_RTC_DAT2, (mode == DS5_MODE_GIP) ? DS5_MODE_GIP : DS5_MODE_DS);
+    p33_tx_1byte(DS5_RTC_DAT3, chk);
+}
+
+static u8 ds5_mode_ret_read(u8 *mode)
+{
+    u8 m0 = p33_rx_1byte(DS5_RTC_DAT0);
+    u8 m1 = p33_rx_1byte(DS5_RTC_DAT1);
+    u8 v  = p33_rx_1byte(DS5_RTC_DAT2);
+    u8 c  = p33_rx_1byte(DS5_RTC_DAT3);
+
+    if (m0 != 0x5A || m1 != 0xA5) {
+        return 0;
+    }
+    if (c != (u8)(m0 ^ m1 ^ v ^ 0x3C)) {
+        return 0;
+    }
+    if (v != DS5_MODE_DS && v != DS5_MODE_GIP) {
+        return 0;
+    }
+    *mode = v;
+    return 1;
+}
+
+static void ds5_mode_ret_clear(void)
+{
+    p33_tx_1byte(DS5_RTC_DAT0, 0);
+}
+
 void ds5_dbg_mark(u8 v)
 {
     syscfg_write(DS5_DBG_CFG_ID, &v, 1);
@@ -560,18 +608,23 @@ static void ds5_mode_switch_task(void *priv)
         /* ① 先把 GIP 的活动停掉（定时器 + ISO 音频）。
          * 实测：GIP 档下直接写 NV（flash）会把系统卡住（LED 常亮）、
          * 连追踪标记都写不进去；先停掉 ISO/定时器后再写就正常。*/
+        extern void ds5_bt_diag_color(u8 r, u8 g, u8 b);
+
+        ds5_bt_diag_color(255, 0, 0);        /* 红：进入切换 */
         gip_stop_timers();
         gip_audio_force_close();
+        ds5_bt_diag_color(0, 255, 0);        /* 绿：GIP 已静默 */
         delay_ms(30);
 
+        /* GIP 档下直接写 flash 会把系统卡死；先把 USB（含 ISO 音频）停掉。 */
+        usb_pause(1);
+        ds5_bt_diag_color(0, 0, 255);        /* 蓝：USB 已停 */
+        delay_ms(100);
+
         /* ② 写 NV（带读回校验）；失败就不重启，保持旧模式 */
-        ds5_dbg_mark(1);
-        if (ds5_mode_cfg_save_verified(mode)) {
-            log_error("mode cfg save failed, abort switch");
-            ds5_dbg_mark(9);          /* 9 = 保存失败 */
-            continue;
-        }
-        ds5_dbg_mark(2);
+        /* 不写 flash（GIP 档写 flash 必卡死）：目标模式只写 RTC 域寄存器 */
+        ds5_mode_ret_write(mode);
+        ds5_bt_diag_color(255, 255, 0);      /* 黄：目标模式已记录 */
         delay_ms(300);               /* 等 Flash 落盘 */
 
         /* ② 给手柄发关机特性报告（对齐 BL616 usb_wake.c）。
@@ -625,6 +678,24 @@ static void gip_stop_timers(void)
     if (gip_us_timer_id) {
         sys_usec_timer_del(gip_us_timer_id);
         gip_us_timer_id = 0;
+    }
+}
+
+/* 开机时调用（app_main 最早期）：若 RTC 里有目标模式，
+ * 在此时（USB/GIP/音频都还没起）安全地写回 NV，保证下次上电也是新模式。*/
+void ds5_mode_boot_apply(void)
+{
+    u8 mode;
+
+    if (!ds5_mode_ret_read(&mode)) {
+        return;
+    }
+    ds5_mode_ret_clear();
+
+    if (ds5_mode_cfg_save_verified(mode) == 0) {
+        log_info("mode boot apply: %s (from RTC)", (mode == DS5_MODE_GIP) ? "GIP" : "DS");
+    } else {
+        log_error("mode boot apply: NV write failed");
     }
 }
 

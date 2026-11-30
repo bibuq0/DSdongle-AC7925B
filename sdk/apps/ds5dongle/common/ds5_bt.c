@@ -316,6 +316,16 @@ static void ds5_apply_debug_color(void)
     }
 }
 
+/* 切换过程的实时状态颜色（走 BT 蓝牙通道，不写 flash）。
+ * 用于 release 版：手柄灯条颜色 = 切换走到哪一步。*/
+void ds5_bt_diag_color(u8 r, u8 g, u8 b)
+{
+    init_state.LedRed = r;
+    init_state.LedGreen = g;
+    init_state.LedBlue = b;
+    ds5_report_send_state(&init_state);
+}
+
 void ds5_on_connected(void)
 {
     usb_deferred_disc_cancel();
