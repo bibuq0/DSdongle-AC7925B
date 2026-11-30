@@ -1030,6 +1030,24 @@ u8 ds5_bt_power_off_controller(void)
     return 0;
 }
 
+void ds5_bt_power_off(void)
+{
+    u8 buf[48];
+
+    memset(buf, 0, sizeof(buf));
+    buf[0] = 0x08;      /* report id */
+    buf[1] = 0x02;      /* power save control: power off */
+    bt_hid_control_set(buf, sizeof(buf));
+}
+
+void ds5_system_reset(void) {
+    uint8_t pkt[64];
+    pkt[0] = 0x80;
+    pkt[1] = 1;
+    pkt[2] = 1;
+    bt_hid_control_set(pkt,sizeof(pkt));
+}
+
 /* 最后手段：关本地蓝牙（等于拔掉链路，手柄靠超时发现）*/
 u32 ds5_bt_force_radio_off(void)
 {

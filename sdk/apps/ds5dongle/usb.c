@@ -590,6 +590,15 @@ static volatile u8 s_mode_switch_target;   /* 目标模式 */
  * 导致 GIP→DS 一直切不成（debug 版因日志延迟偶然成功）。*/
 static void gip_stop_timers(void);
 
+static void btstack_post(void (*callback)(void))
+{
+    int msg[] = {(int)callback, 0};
+    int err = os_taskq_post_type("btstack", Q_CALLBACK, ARRAY_SIZE(msg), msg);
+    if (err) {
+        printf("UART command queue failed: %d\n", err);
+    }
+}
+
 static void ds5_mode_switch_task(void *priv)
 {
     (void)priv;
@@ -632,16 +641,19 @@ static void ds5_mode_switch_task(void *priv)
          * 5s 才自己关机。所以「发一次 → 等链路断 → 没断就重发」。*/
         {
             extern u8 ds5_bt_power_off_controller(void);
+            extern void ds5_bt_power_off(void);
+            extern void ds5_system_reset(void);
             extern u8 ds5_bt_link_up(void);
             int try;
 
             for (try = 0; try < 3; try++) {
-                if (ds5_bt_power_off_controller() == 0) {
+                btstack_post(ds5_system_reset);
+                /*if (ds5_bt_power_off_controller() == 0) {
                     log_info("mode switch: HID power-off report sent (%d)", try);
                     ds5_dbg_mark(3);
                 } else {
                     log_error("mode switch: control channel not ready");
-                }
+                }*/
                 /* 等 400ms：手柄收到关机命令会很快断链 */
                 {
                     int i;
