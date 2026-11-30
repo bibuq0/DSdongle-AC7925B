@@ -509,93 +509,87 @@ static void gip_speaker_state_send(void)
  *
  * 重启后：NV 里已是新模式；bond 保留；用户按 PS 开机，
  * 手柄 page 回来即可（不需 PS+Create）。*/
-static volatile u8 s_mode_switch_pending;
-static volatile u8 s_pending_mode;
+static volatile u8 s_mode_switch_req;      /* 请求标志 */
+static volatile u8 s_mode_switch_target;   /* 目标模式 */
 
-/* 在 app_core 任务里完成全部工作：写 NV（flash）→ 等落盘 → POWER_OFF → 等断开 → 复位。
- *
- * ❌ 不能把 flash 写入放进 BT 回调：实测会打乱协议栈时序，
- *    POWER_OFF 丢失（手柄变成 5 秒超时才断），且 NV 写不进去。*/
-static void ds5_mode_switch_task(void)
+/* 独立任务轮询请求，不依赖 os_taskq投递。
+ * 实测：release 版在 GIP 负载下「post 到 app_core」会失败，
+ * 导致 GIP→DS 一直切不成（debug 版因日志延迟偶然成功）。*/
+static void ds5_mode_switch_task(void *priv)
 {
-    u8 mode = s_pending_mode;
+    (void)priv;
 
-    s_mode_switch_pending = 0;
+    while (1) {
+        u8 mode;
 
-    if (ds5_mode_cfg_save_verified(mode)) {
-        /* 保存失败：不重启，保持旧模式（避免“重启了但还是旧模式”）*/
-        log_error("mode cfg save failed, abort switch");
-        return;
-    }
-    /* 等 NV/Flash 真正落盘 */
-    delay_ms(300);
+        if (!s_mode_switch_req) {
+            os_time_dly(1);          /* 10ms */
+            continue;
+        }
 
-    /* 对齐 BL616：先发 HCI Disconnect（手柄收到后立刻自己关机）。
-     * 只有它失败/链路仍在时才退回「关本地蓝牙」（手柄靠超时发现，~5s）。*/
-    {
-        extern u8 ds5_bt_power_off_controller(void);
-        extern u32 ds5_bt_request_disconnect(void);
-        extern u32 ds5_bt_force_radio_off(void);
+        mode = s_mode_switch_target;
+        s_mode_switch_req = 0;
 
-        /* ① 首选：HID 特性报告 0x08（=BL616 的关机命令），手柄应立刻关机 */
-        if (ds5_bt_power_off_controller() == 0) {
-            log_info("mode switch: HID power-off report sent");
-        } else {
-            /* 通道不在就退回断开接口 */
-            u32 rc = ds5_bt_request_disconnect();
-            log_info("mode switch: HCI disconnect rc=%u", rc);
-            if (rc != 0) {
-                rc = ds5_bt_force_radio_off();
-                log_info("mode switch: radio off fallback rc=%u", rc);
+        /* ① 写 NV（带读回校验）；失败就不重启，保持旧模式 */
+        if (ds5_mode_cfg_save_verified(mode)) {
+            log_error("mode cfg save failed, abort switch");
+            continue;
+        }
+        delay_ms(300);               /* 等 Flash 落盘 */
+
+        /* ② 给手柄发关机特性报告（对齐 BL616 usb_wake.c） */
+        {
+            extern u8 ds5_bt_power_off_controller(void);
+            if (ds5_bt_power_off_controller() == 0) {
+                log_info("mode switch: HID power-off report sent");
+            } else {
+                log_error("mode switch: control channel not ready");
             }
         }
-    }
 
-    /* 等待链路真正断开（最多 1s） */
-    {
-        extern u8 ds5_bt_link_up(void);
-        int i;
-        for (i = 0; i < 50; i++) {
-            if (!ds5_bt_link_up()) {
-                break;
+        /* ③ 等链路断开（最多 1s） */
+        {
+            extern u8 ds5_bt_link_up(void);
+            int i;
+            for (i = 0; i < 50; i++) {
+                if (!ds5_bt_link_up()) {
+                    break;
+                }
+                delay_ms(20);
             }
-            delay_ms(20);
+            log_info("mode switch: link %s after %dms",
+                     ds5_bt_link_up() ? "still up" : "down", i * 20);
         }
-        log_info("mode switch: link %s after %dms",
-                 ds5_bt_link_up() ? "still up" : "down", i * 20);
+
+        delay_ms(300);               /* 协议栈收尾 */
+        log_info("mode switch: reboot into new persona");
+        cpu_reset();
     }
-
-    /* 多等会儿：协议栈断开收尾没跑完就复位会卡死（LED 常亮）*/
-    delay_ms(500);
-
-    log_info("mode switch: reboot into new persona");
-    cpu_reset();
 }
 
-/* BT 回调里只记下目标模式 + 投递，不做任何耗时操作。*/
+void ds5_mode_switch_start(void)
+{
+    os_task_create(ds5_mode_switch_task, NULL, 9, 1024, 0, "mode_switch");
+}
+
+/* 模式切换请求（BT 回调里只置标志）。
+ * 「已是目标模式」用**当前 USB persona**判断，不用 NV：
+ * NV 一旦被上次失败污染成目标值，用 NV 判断会永远 return。*/
 void ds5_mode_switch_now(u8 mode)
 {
-    if (s_mode_switch_pending) {
+    u8 want_gip = (mode == DS5_MODE_GIP) ? 1 : 0;
+
+    if (s_mode_switch_req) {
         return;
     }
-    if (ds5_mode_cfg_valid() && ds5_mode_cfg_load() == mode) {
-        log_info("mode switch: already %s, ignore",
-                 (mode == DS5_MODE_GIP) ? "GIP" : "DS");
+    if ((u8)(ds5_usb_gip_mode ? 1 : 0) == want_gip) {
+        log_info("mode switch: already %s, ignore", want_gip ? "GIP" : "DS");
         return;
     }
 
-    s_pending_mode = mode;
-    s_mode_switch_pending = 1;
-    log_info("PS+dpad -> mode %s: post switch task",
-             (mode == DS5_MODE_GIP) ? "GIP" : "DS");
-
-    {
-        int msg[] = {(int)ds5_mode_switch_task, 0};
-        if (os_taskq_post_type("app_core", Q_CALLBACK, 2, msg)) {
-            s_mode_switch_pending = 0;
-            log_error("post mode switch failed");
-        }
-    }
+    s_mode_switch_target = mode;
+    s_mode_switch_req = 1;
+    log_info("PS+dpad -> mode %s: request", want_gip ? "GIP" : "DS");
 }
 
 void usb_start(const usb_dev usbfd, u32 class)
@@ -610,6 +604,14 @@ void usb_start(const usb_dev usbfd, u32 class)
         ds5_usb_gip_mode = (m == DS5_MODE_GIP);
         log_info("controller mode = %s (nv)", ds5_usb_gip_mode ? "GIP" : "DS");
     }
+    {
+        static u8 switch_task_created;
+        if (!switch_task_created) {
+            switch_task_created = 1;
+            ds5_mode_switch_start();
+        }
+    }
+
     if (ds5_usb_started) {
         /* 手柄连接/重连时 ds5_bt 会再调一次；USB 会话已经在跑，不能再枚举一次
          * （重复 usb_device_mode 会导致 USB 栈内部除零复位）*/

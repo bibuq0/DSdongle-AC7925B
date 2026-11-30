@@ -1012,44 +1012,6 @@ void ds5_bt_clear_bonds(void)
     cpu_reset();
 }
 
-static u8 ds5_bt_addr_valid(void)
-{
-    int i;
-    for (i = 0; i < 6; i++) {
-        if (current_device_addr[i]) {
-            return 1;
-        }
-    }
-    return 0;
-}
-
-/* 对齐 BL616 的 bt_conn_disconnect()：**给手柄发 HCI Disconnect（reason 0x13）**。
- * 手柄收到这个应答后会自己立刻关机（BL616 就是这样）。
- * 对比：USER_CTRL_POWER_OFF = 关本地蓝牙，不发断开包，手柄只能等 supervision
- * timeout（~5s）才发现掉线——就是「5 秒才关机」的来源。
- * 返回 0 = 已提交成功。*/
-u32 ds5_bt_request_disconnect(void)
-{
-    u32 rc;
-
-    /* 注：本 SDK 未导出 bt_emitter_cmd_prepare_for_addr，用 bt_cmd_prepare 带地址版本 */
-    if (ds5_bt_addr_valid()) {
-        rc = bt_cmd_prepare(USER_CTRL_DISCONNECTION_HCI,
-                            sizeof(current_device_addr), current_device_addr);
-        if (rc == 0) {
-            return 0;
-        }
-    } else {
-        rc = bt_emitter_cmd_prepare(USER_CTRL_DISCONNECTION_HCI, 0, NULL);
-        if (rc == 0) {
-            return 0;
-        }
-    }
-
-    /* 再退一步：底层断开（跳过协议收尾）*/
-    return bt_emitter_cmd_prepare(USER_CTRL_DETACH, 0, NULL);
-}
-
 /* 对齐 BL616 usb_wake.c:55 bt_power_off_controller()：
  * 给手柄发 HID 特性报告 0x08（payload[0]=0x02 电源保存控制 = 关机）。
  * 这是手柄真正受理的关机命令，比「关蓝牙」靠超时（~5s）快得多。
