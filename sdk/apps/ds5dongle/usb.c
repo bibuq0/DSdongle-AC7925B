@@ -533,13 +533,21 @@ static void ds5_mode_switch_task(void)
     /* 对齐 BL616：先发 HCI Disconnect（手柄收到后立刻自己关机）。
      * 只有它失败/链路仍在时才退回「关本地蓝牙」（手柄靠超时发现，~5s）。*/
     {
+        extern u8 ds5_bt_power_off_controller(void);
         extern u32 ds5_bt_request_disconnect(void);
         extern u32 ds5_bt_force_radio_off(void);
-        u32 rc = ds5_bt_request_disconnect();
-        log_info("mode switch: HCI disconnect rc=%u", rc);
-        if (rc != 0) {
-            rc = ds5_bt_force_radio_off();
-            log_info("mode switch: radio off fallback rc=%u", rc);
+
+        /* ① 首选：HID 特性报告 0x08（=BL616 的关机命令），手柄应立刻关机 */
+        if (ds5_bt_power_off_controller() == 0) {
+            log_info("mode switch: HID power-off report sent");
+        } else {
+            /* 通道不在就退回断开接口 */
+            u32 rc = ds5_bt_request_disconnect();
+            log_info("mode switch: HCI disconnect rc=%u", rc);
+            if (rc != 0) {
+                rc = ds5_bt_force_radio_off();
+                log_info("mode switch: radio off fallback rc=%u", rc);
+            }
         }
     }
 

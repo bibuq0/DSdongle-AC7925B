@@ -1050,6 +1050,24 @@ u32 ds5_bt_request_disconnect(void)
     return bt_emitter_cmd_prepare(USER_CTRL_DETACH, 0, NULL);
 }
 
+/* 对齐 BL616 usb_wake.c:55 bt_power_off_controller()：
+ * 给手柄发 HID 特性报告 0x08（payload[0]=0x02 电源保存控制 = 关机）。
+ * 这是手柄真正受理的关机命令，比「关蓝牙」靠超时（~5s）快得多。
+ * 返回 0 = 已入队（受 HID Control 通道是否存在限制）。*/
+u8 ds5_bt_power_off_controller(void)
+{
+    u8 buf[48];
+
+    if (!hid_control_cid) {
+        return 1;
+    }
+    memset(buf, 0, sizeof(buf));
+    buf[0] = 0x08;      /* report id */
+    buf[1] = 0x02;      /* power save control: power off */
+    bt_hid_control_set(buf, sizeof(buf));
+    return 0;
+}
+
 /* 最后手段：关本地蓝牙（等于拔掉链路，手柄靠超时发现）*/
 u32 ds5_bt_force_radio_off(void)
 {
